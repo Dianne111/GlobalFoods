@@ -209,7 +209,7 @@ fun DashboardScreen(
                 ) {
                     item {
                         Spacer(Modifier.height(7.dp))
-                        // CU-04: el inventario lo consulta la asesora; el administrador solo consulta clientes.
+                        // CU-04: el inventario lo consultan la asesora y el administrador.
                         if (sessionRol.canSeeInventory) {
                         SectionLabel("INVENTARIO")
                         Spacer(Modifier.height(8.dp))
