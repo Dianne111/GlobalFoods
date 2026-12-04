@@ -23,7 +23,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -63,6 +62,18 @@ import com.globalfoods.project.sharedlogic.network.orders.isReadyForDelivery
 import com.globalfoods.project.sharedlogic.network.orders.orderStatus
 import com.globalfoods.project.sharedlogic.network.orders.visibleToDriver
 import com.globalfoods.project.sharedlogic.network.core.sessionUserId
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Inventory2
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.coroutines.launch
 
 /*
@@ -293,10 +304,7 @@ private fun RouteOrderCard(
     onDeliver: () -> Unit,
     onFailed: () -> Unit
 ) {
-    val response = order.response
-    val delivery = remember(response?.notes) { OrderObservations.decode(response?.notes).delivery }
-    val address = delivery?.address?.takeIf { it.isNotBlank() } ?: order.destination.ifBlank { "Sin dirección registrada" }
-    val phone = response?.client?.phone?.takeIf { it.isNotBlank() }
+    val totalKg = order.products.sumOf { it.quantity }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -304,34 +312,56 @@ private fun RouteOrderCard(
                 if (selectable) Modifier.selectable(selected = isSelected, enabled = enabled, role = Role.Checkbox, onClick = onToggle)
                 else Modifier.clickable(onClick = onOpen)
             ),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = if (isSelected) Color(0xFFE6F4F1) else Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = if (isSelected) BorderStroke(2.dp, Green) else BorderStroke(1.dp, Color(0xFFE2E8F0)),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isSelected) 3.dp else 1.dp)
     ) {
-        Column(Modifier.padding(14.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Folio, fecha y total; en "Por tomar", la marca de seleccionado.
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    order.number,
+                    color = Navy,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.background(Background, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(order.elapsed, color = Gray, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text(order.total, color = Navy, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 if (selectable) {
-                    Checkbox(checked = isSelected, onCheckedChange = null, enabled = enabled)
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Icon(
+                        if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                        contentDescription = if (isSelected) "Seleccionado" else "Sin seleccionar",
+                        tint = if (isSelected) Green else Gray.copy(alpha = .6f),
+                        modifier = Modifier.size(24.dp)
+                    )
                 }
-                Column(Modifier.weight(1f)) {
-                    Text("${order.number} · ${order.client}", color = Navy, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Text(order.elapsed, color = Gray, fontSize = 12.sp)
-                }
-                Text(order.total, color = Navy, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
-            Spacer(Modifier.height(8.dp))
-            Text(address, color = Navy, fontSize = 13.sp)
-            delivery?.references?.takeIf { it.isNotBlank() }?.let { Text("Ref: $it", color = Gray, fontSize = 12.sp) }
-            phone?.let { Text("Tel. $it", color = Gray, fontSize = 12.sp) }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                order.products.joinToString(" · ") { "${it.name} ${formatOrderKg(it.quantity)} kg" },
-                color = Gray,
-                fontSize = 12.sp
+            Text(order.client, color = Navy, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            RouteDetailLine(Icons.Outlined.LocationOn, order.address.ifBlank { order.destination }.ifBlank { "Sin dirección registrada" })
+            if (order.references.isNotBlank()) RouteDetailLine(Icons.Outlined.Info, "Ref: ${order.references}")
+            if (order.phone.isNotBlank()) RouteDetailLine(Icons.Outlined.Phone, order.phone)
+            RouteDetailLine(
+                Icons.Outlined.Inventory2,
+                order.products.joinToString(" · ") { "${it.name} ${formatOrderKg(it.quantity)} kg" } +
+                    "  (${formatOrderKg(totalKg)} kg)"
             )
-            if (!selectable) {
-                Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = Color(0xFFF1F5F9))
+            if (selectable) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onOpen) { Text("Ver detalle", color = Navy) }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        if (isSelected) "Seleccionado" else "Toca para seleccionar",
+                        color = if (isSelected) Green else Gray,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                    )
+                }
+            } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = onDeliver,
@@ -347,10 +377,17 @@ private fun RouteOrderCard(
                         modifier = Modifier.weight(1f)
                     ) { Text("No se entregó", color = Color(0xFFB91C1C)) }
                 }
-            } else {
-                TextButton(onClick = onOpen, modifier = Modifier.align(Alignment.End)) { Text("Ver detalle") }
             }
         }
+    }
+}
+
+@Composable
+private fun RouteDetailLine(icon: ImageVector, text: String) {
+    Row(verticalAlignment = Alignment.Top) {
+        Icon(icon, contentDescription = null, tint = Gray, modifier = Modifier.size(18.dp).padding(top = 1.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text, color = Navy, fontSize = 13.sp)
     }
 }
 
