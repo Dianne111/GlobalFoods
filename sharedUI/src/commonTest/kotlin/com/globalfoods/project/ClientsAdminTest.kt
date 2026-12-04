@@ -31,7 +31,7 @@ class ClientsAdminTest {
     @Test
     fun onlyUndeliveredOrdersOfTheClientBlockDeactivation() {
         val orders = listOf(
-            OrderResponse(id = 10, clientId = 1, status = 1), // Creado
+            OrderResponse(id = 10, clientId = 1, status = 1), // Pendiente
             OrderResponse(id = 11, clientId = 1, status = 2), // Surtido
             OrderResponse(id = 12, clientId = 1, status = 3), // En reparto
             OrderResponse(id = 13, clientId = 1, status = 4), // Entregado
@@ -46,7 +46,7 @@ class ClientsAdminTest {
     @Test
     fun onlyUndeliveredOrdersToTheBranchBlockItsDeactivation() {
         val orders = listOf(
-            OrderResponse(id = 20, clientId = 1, branchId = 5, status = 1), // Creado
+            OrderResponse(id = 20, clientId = 1, branchId = 5, status = 1), // Pendiente
             OrderResponse(id = 21, clientId = 1, branchId = 5, status = 3), // En reparto
             OrderResponse(id = 22, clientId = 1, branchId = 5, status = 4), // Entregado
             OrderResponse(id = 23, clientId = 1, branchId = 5, status = 5), // Cancelado
@@ -57,11 +57,8 @@ class ClientsAdminTest {
         assertTrue(pendingBranchOrders(orders, branchId = 7).isEmpty())
 
         val message = pendingBranchOrdersMessage("Centro", pendingBranchOrders(orders, branchId = 5))
-        assertEquals(
-            "La sucursal \"Centro\" tiene 2 pedidos en proceso (#20, #21). " +
-                "Podrá darse de baja cuando esos pedidos se entreguen o se cancelen.",
-            message
-        )
+        // CU-22 A1: texto exacto de los requerimientos.
+        assertEquals("La sucursal tiene pedidos en proceso. Puede darse de baja cuando se entreguen o se cancelen.", message)
     }
 
     @Test
@@ -83,7 +80,7 @@ class ClientsAdminTest {
             clientInProcessMessage("El Faro")
         )
         assertEquals(
-            "La sucursal \"Centro\" tiene pedidos en proceso. Podrá darse de baja cuando esos pedidos se entreguen o se cancelen.",
+            "La sucursal tiene pedidos en proceso. Puede darse de baja cuando se entreguen o se cancelen.",
             branchInProcessMessage("Centro")
         )
     }

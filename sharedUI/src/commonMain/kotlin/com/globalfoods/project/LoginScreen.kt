@@ -25,11 +25,14 @@ import globalfoods.sharedui.generated.resources.Res
 import globalfoods.sharedui.generated.resources.global_foods_logo
 
 import com.globalfoods.project.sharedlogic.network.auth.AuthRepository
+import com.globalfoods.project.sharedlogic.network.auth.LOGIN_EMPTY_MESSAGE
 
 @Composable
 fun LoginScreen(
     onNavigateToRegister: () -> Unit = {},
-    onLoginSuccess: () -> Unit
+    onLoginSuccess: () -> Unit,
+    notice: String? = null,
+    onNoticeShown: () -> Unit = {}
 ) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -38,6 +41,15 @@ fun LoginScreen(
     // Variables para controlar la alerta visual
     var showDialog by remember { mutableStateOf(false) }
     var dialogMessage by remember { mutableStateOf("") }
+    var emptyFields by remember { mutableStateOf(false) }
+    // Aviso al llegar, por ejemplo "Su sesión expiró. Inicie sesión nuevamente." (CU-02).
+    LaunchedEffect(notice) {
+        if (notice != null) {
+            dialogMessage = notice
+            showDialog = true
+            onNoticeShown()
+        }
+    }
 
     val coroutineScope = rememberCoroutineScope()
     val authRepository = remember { AuthRepository() }
@@ -132,6 +144,11 @@ fun LoginScreen(
                         singleLine = true
                     )
 
+                    if (emptyFields && (username.isBlank() || password.isBlank())) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(LOGIN_EMPTY_MESSAGE, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.fillMaxWidth())
+                    }
+
                     Spacer(modifier = Modifier.height(24.dp))
 
                     Button(
@@ -154,8 +171,8 @@ fun LoginScreen(
                                     )
                                 }
                             } else {
-                                dialogMessage = "Por favor, ingresa tu usuario y contraseña."
-                                showDialog = true
+                                // CU-01 A1: se bloquea el envío y el aviso va debajo de los campos.
+                                emptyFields = true
                             }
                         },
                         enabled = !isLoading,

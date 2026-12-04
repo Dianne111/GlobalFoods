@@ -27,8 +27,10 @@ fun ensureSuccess(response: HttpResponse, what: String) {
     error(errorMessageFor(response.status.value, what))
 }
 
-const val TIMEOUT_MESSAGE = "El servidor tardó demasiado en responder. Revisa tu conexión e intenta de nuevo."
-const val NO_CONNECTION_MESSAGE = "No se pudo conectar con el servidor. Revisa tu conexión a internet."
+/** CU-01 E1 (y en general sin red o con el tiempo agotado): texto exacto de los requerimientos. */
+const val NO_SERVER_MESSAGE = "No es posible conectar con el servidor. Intente más tarde."
+const val TIMEOUT_MESSAGE = NO_SERVER_MESSAGE
+const val NO_CONNECTION_MESSAGE = NO_SERVER_MESSAGE
 
 /**
  * Mensaje en español cuando la petición falló por la red (tiempo agotado o sin conexión), o null si
@@ -41,7 +43,7 @@ fun networkErrorMessage(error: Throwable): String? = when (error) {
 }
 
 fun errorMessageFor(status: Int, what: String): String = when (status) {
-    401 -> "Tu sesión expiró. Inicia sesión nuevamente."
+    401 -> SESSION_EXPIRED_MESSAGE
     403 -> "Tu usuario no tiene permiso para consultar $what. Comunícate con tu asesor de ventas."
     404 -> "No se encontró la información de $what."
     else -> "No se pudo consultar $what (error del servidor $status)."

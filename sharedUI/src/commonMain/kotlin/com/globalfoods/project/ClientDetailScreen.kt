@@ -74,6 +74,10 @@ fun ClientDetailScreen(
     var loadError by remember(client.id) { mutableStateOf<String?>(null) }
     var reloadKey by remember(client.id) { mutableStateOf(0) }
     var showAllOrders by remember(client.id) { mutableStateOf(false) }
+    // CU-14: historial comercial con filtro Desde / Hasta y su propio error (sin mostrar datos parciales).
+    var historyError by remember(client.id) { mutableStateOf(false) }
+    var historyFrom by remember(client.id) { mutableStateOf<String?>(null) }
+    var historyTo by remember(client.id) { mutableStateOf<String?>(null) }
 
     var editingClient by remember { mutableStateOf(false) }
     var confirmDeactivate by remember { mutableStateOf(false) }
@@ -85,6 +89,8 @@ fun ClientDetailScreen(
     var branchToDeactivate by remember { mutableStateOf<Branch?>(null) }
     var isSaving by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
+    // Mensajes de éxito de CU-19, CU-21 y CU-22.
+    var successNotice by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(client.id, reloadKey) {
         isLoading = true
@@ -98,21 +104,23 @@ fun ClientDetailScreen(
             onSuccess = { branches = sortBranches(it, client.id) },
             onFailure = { problems += "las sucursales" }
         )
+        historyError = false
         orderRepository.getOrders().fold(
             onSuccess = { all ->
                 orders = sortOrders(all.filter { (it.clientId ?: it.client?.id) == client.id }.map { toOrder(it) })
             },
-            onFailure = { problems += "los pedidos" }
+            onFailure = { orders = emptyList(); historyError = true }
         )
         if (problems.isNotEmpty()) loadError = "No se pudieron cargar ${problems.joinToString(", ")}."
         isLoading = false
     }
 
-    fun runAction(onDone: () -> Unit = {}, action: suspend () -> Result<Unit>) {
+    fun runAction(onDone: () -> Unit = {}, successMessage: String? = null, action: suspend () -> Result<Unit>) {
         isSaving = true
         scope.launch {
             action().fold(
                 onSuccess = {
+                    successMessage?.let { successNotice = it }
                     onDone()
                     reloadKey++
                 },
@@ -229,18 +237,39 @@ fun ClientDetailScreen(
                     )
                 }
 
-                item { SectionTitle("PEDIDOS (${orders.size})", Modifier.padding(top = 8.dp)) }
-                if (orders.isEmpty() && !isLoading) {
-                    item { EmptyText("Este cliente todavía no tiene pedidos.") }
+                // CU-14: historial comercial del cliente (folio, fechas, productos, total, estado y forma de pago).
+                val history = filterOrders(orders, status = null, from = historyFrom, to = historyTo)
+                item { SectionTitle("HISTORIAL DE PEDIDOS (${history.size})", Modifier.padding(top = 8.dp)) }
+                if (orders.isNotEmpty()) item {
+                    DateRangeFilter(
+                        from = historyFrom,
+                        to = historyTo,
+                        onFromChange = { historyFrom = it; showAllOrders = false },
+                        onToChange = { historyTo = it; showAllOrders = false }
+                    )
                 }
-                val shownOrders = if (showAllOrders) orders else orders.take(VISIBLE_CLIENT_ORDERS)
-                items(shownOrders, key = { "p${it.id}" }) { order ->
-                    OrderCard(order, onClick = { onOrderSelected(order) })
-                }
-                if (orders.size > VISIBLE_CLIENT_ORDERS) {
-                    item {
-                        TextButton(onClick = { showAllOrders = !showAllOrders }, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (showAllOrders) "Ver menos" else "Ver los ${orders.size} pedidos")
+                when {
+                    isLoading -> Unit
+                    historyError -> item {
+                        Column {
+                            Text("No fue posible consultar el historial. Intente nuevamente.", color = MaterialTheme.colorScheme.error, fontSize = 14.sp)
+                            TextButton(onClick = { reloadKey++ }) { Text("Reintentar") }
+                        }
+                    }
+                    orders.isEmpty() -> item { EmptyText("El cliente no tiene pedidos registrados.") }
+                    dateRangeError(historyFrom, historyTo) != null -> Unit
+                    history.isEmpty() -> item { EmptyText("No hay pedidos en ese periodo.") }
+                    else -> {
+                        val shownOrders = if (showAllOrders) history else history.take(VISIBLE_CLIENT_ORDERS)
+                        items(shownOrders, key = { "p${it.id}" }) { order ->
+                            OrderCard(order, onClick = { onOrderSelected(order) })
+                        }
+                        if (history.size > VISIBLE_CLIENT_ORDERS) {
+                            item {
+                                TextButton(onClick = { showAllOrders = !showAllOrders }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (showAllOrders) "Ver menos" else "Ver los ${history.size} pedidos")
+                                }
+                            }
                         }
                     }
                 }
@@ -323,7 +352,10 @@ fun ClientDetailScreen(
                     phone = phone.trim(),
                     status = if (branch.id == 0) 1 else branch.status
                 )
-                runAction(onDone = { editingBranch = null }) {
+                runAction(
+                    onDone = { editingBranch = null },
+                    successMessage = if (branch.id == 0) branchCreatedMessage(request.name) else BRANCH_UPDATED_MESSAGE
+                ) {
                     if (branch.id == 0) orderRepository.createBranch(request)
                     else orderRepository.updateBranch(branch.id, request)
                 }
@@ -339,7 +371,7 @@ fun ClientDetailScreen(
                 isSaving = true
                 scope.launch {
                     deactivateBranchIfNoPendingOrders(orderRepository, branch).fold(
-                        onSuccess = { branchToDeactivate = null },
+                        onSuccess = { branchToDeactivate = null; successNotice = BRANCH_DEACTIVATED_MESSAGE },
                         onFailure = { e ->
                             branchToDeactivate = null
                             if (e is PendingOrdersException) blockedNotice = branchBlockedTitle to e.message.orEmpty()
@@ -351,6 +383,14 @@ fun ClientDetailScreen(
                 }
             },
             onDismiss = { branchToDeactivate = null }
+        )
+    }
+
+    successNotice?.let { message ->
+        AlertDialog(
+            onDismissRequest = { successNotice = null },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { successNotice = null }) { Text("Aceptar") } }
         )
     }
 

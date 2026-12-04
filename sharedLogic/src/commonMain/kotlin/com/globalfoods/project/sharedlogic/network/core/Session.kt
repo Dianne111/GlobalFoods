@@ -15,3 +15,5 @@ var sessionRol: UserRole = UserRole.Client
 /** IdCliente del usuario con rol Cliente; null mientras la API no lo devuelva en el login. */
 var sessionIdCliente: Int? = null
 var sessionTelefono: String? = null
+/** Id del usuario del personal; con él el repartidor ve solo los pedidos que tiene asignados (CU-12). */
+var sessionUserId: Int? = null

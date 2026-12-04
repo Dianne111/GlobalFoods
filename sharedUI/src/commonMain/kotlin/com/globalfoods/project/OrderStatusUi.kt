@@ -29,7 +29,7 @@ private val CurrentStepSize = 14.dp
 
 internal val OrderStatus.color: Color
     get() = when (this) {
-        OrderStatus.Created -> Color(0xFFFFA000)
+        OrderStatus.Pending -> Color(0xFFFFA000)
         OrderStatus.Supplied -> Color(0xFF367CF4)
         OrderStatus.InDelivery -> Color(0xFF7026DF)
         OrderStatus.Delivered -> Color(0xFF0DB982)
@@ -42,7 +42,7 @@ internal fun statusLabel(code: Int): String =
 internal fun statusColor(code: Int): Color =
     OrderStatus.fromCode(code)?.color ?: UnknownStatusColor
 
-/** Línea de avance Creado → Surtido → En reparto → Entregado, o aviso si el pedido se canceló. */
+/** Línea de avance Pendiente → Surtido → En reparto → Entregado, o aviso si el pedido se canceló. */
 @Composable
 internal fun OrderStatusProgress(status: OrderStatus?, modifier: Modifier = Modifier) {
     if (status == OrderStatus.Cancelled) {

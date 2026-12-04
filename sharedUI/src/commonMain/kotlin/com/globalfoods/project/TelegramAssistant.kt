@@ -109,6 +109,11 @@ internal fun OrderCreatedAssistantDialog(onFinished: () -> Unit) {
 /** Menú de configuración compartido por los encabezados de la app. */
 @Composable
 internal fun AppSettingsDialog(onDismissRequest: () -> Unit, onLogout: () -> Unit) {
+    var confirmLogout by remember { mutableStateOf(false) }
+    if (confirmLogout) {
+        LogoutConfirmDialog(onDismiss = { confirmLogout = false }, onConfirm = onLogout)
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismissRequest,
         shape = RoundedCornerShape(24.dp),
@@ -116,7 +121,7 @@ internal fun AppSettingsDialog(onDismissRequest: () -> Unit, onLogout: () -> Uni
         title = { Text("Configuración", color = Navy, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = onLogout, modifier = Modifier.fillMaxWidth()) {
+                TextButton(onClick = { confirmLogout = true }, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Outlined.Logout, contentDescription = null, tint = Navy)
                     Spacer(Modifier.width(8.dp))
                     Text("Cerrar sesión", color = Navy)
@@ -125,5 +130,25 @@ internal fun AppSettingsDialog(onDismissRequest: () -> Unit, onLogout: () -> Uni
             }
         },
         confirmButton = {}
+    )
+}
+
+/** CU-02 / RF-ACC-02: confirmación antes de cerrar sesión; si cancela, la sesión sigue igual. */
+@Composable
+internal fun LogoutConfirmDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = Background,
+        title = { Text("Cerrar sesión", color = Navy, fontWeight = FontWeight.Bold) },
+        text = { Text("¿Desea cerrar sesión?", color = Navy) },
+        confirmButton = {
+            Button(
+                onClick = onConfirm,
+                shape = RoundedCornerShape(24.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Navy, contentColor = Color.White)
+            ) { Text("Cerrar sesión") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar", color = Navy) } }
     )
 }

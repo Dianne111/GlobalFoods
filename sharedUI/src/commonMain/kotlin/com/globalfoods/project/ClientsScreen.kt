@@ -67,23 +67,55 @@ import kotlinx.coroutines.launch
 
 internal enum class ClientsView(val label: String) { Active("Activos"), Inactive("Inactivos") }
 
-/** Busca por nombre, usuario o teléfono (sin importar mayúsculas ni espacios en el teléfono). */
-internal fun searchClients(clients: List<AdminClient>, query: String): List<AdminClient> {
-    val text = query.trim()
-    if (text.isEmpty()) return clients
-    val digits = text.filter(Char::isDigit)
-    return clients.filter { client ->
-        client.name.contains(text, ignoreCase = true) ||
-            client.user.contains(text, ignoreCase = true) ||
-            (digits.length >= 3 && client.phone.orEmpty().filter(Char::isDigit).contains(digits))
+/** CU-03 A1: la búsqueda necesita al menos 3 caracteres. */
+internal const val MIN_CLIENT_SEARCH = 3
+/** CU-03: como máximo 50 coincidencias. */
+internal const val MAX_CLIENT_RESULTS = 50
+internal const val CLIENT_SEARCH_TOO_SHORT = "Capture al menos 3 caracteres para buscar."
+internal const val CLIENT_SEARCH_NO_MATCH =
+    "No se encontraron clientes con ese criterio. Si es un cliente nuevo, solicite su alta al personal administrativo."
+internal const val CLIENT_LOAD_ERROR = "No fue posible consultar a los clientes. Intente nuevamente."
+
+/** Minúsculas y sin acentos, para que "Marisqueria" encuentre "MARISQUERÍA" (CU-03). */
+internal fun normalizeSearch(text: String): String = buildString {
+    text.trim().lowercase().forEach { char ->
+        append(
+            when (char) {
+                'á', 'à', 'ä', 'â' -> 'a'
+                'é', 'è', 'ë', 'ê' -> 'e'
+                'í', 'ì', 'ï', 'î' -> 'i'
+                'ó', 'ò', 'ö', 'ô' -> 'o'
+                'ú', 'ù', 'ü', 'û' -> 'u'
+                'ñ' -> 'n'
+                else -> char
+            }
+        )
     }
+}
+
+/** La búsqueda es muy corta: se bloquea y se avisa (CU-03 A1). */
+internal fun isClientSearchTooShort(query: String): Boolean = query.trim().length in 1 until MIN_CLIENT_SEARCH
+
+/**
+ * Busca por nombre, usuario o teléfono sin importar mayúsculas, acentos ni espacios en el teléfono
+ * (CU-03). Con menos de 3 caracteres no filtra; con búsqueda regresa como máximo 50 coincidencias.
+ */
+internal fun searchClients(clients: List<AdminClient>, query: String): List<AdminClient> {
+    if (query.isBlank() || isClientSearchTooShort(query)) return clients
+    val text = normalizeSearch(query)
+    val digits = query.filter(Char::isDigit)
+    return clients.filter { client ->
+        normalizeSearch(client.name).contains(text) ||
+            normalizeSearch(client.user).contains(text) ||
+            (digits.length >= MIN_CLIENT_SEARCH && client.phone.orEmpty().filter(Char::isDigit).contains(digits))
+    }.take(MAX_CLIENT_RESULTS)
 }
 
 internal fun sortClients(clients: List<AdminClient>): List<AdminClient> =
     clients.sortedBy { it.name.trim().lowercase() }
 
 /**
- * Pedidos del cliente [clientId] que todavía no se entregan (Creado, Surtido o En reparto).
+ * Pedidos del cliente [clientId] que todavía no se entregan (Pendiente, Surtido o En reparto).
  * Mientras tenga alguno no se le puede dar de baja.
  */
 internal fun pendingDeliveryOrders(orders: List<OrderResponse>, clientId: Int): List<OrderResponse> =
@@ -111,9 +143,20 @@ private fun pendingOrdersSummary(pending: List<OrderResponse>): String {
 internal fun pendingOrdersMessage(clientName: String, pending: List<OrderResponse>): String =
     "\"${clientName.ifBlank { "Este cliente" }}\" ${pendingOrdersSummary(pending)}"
 
+/** CU-22 A1: texto exacto cuando la sucursal tiene pedidos Pendientes, Surtidos o En reparto. */
+internal const val BRANCH_IN_PROCESS_MESSAGE =
+    "La sucursal tiene pedidos en proceso. Puede darse de baja cuando se entreguen o se cancelen."
+
 /** Texto del aviso que impide dar de baja a una sucursal con pedidos en proceso (CU-22, A1). */
-internal fun pendingBranchOrdersMessage(branchName: String, pending: List<OrderResponse>): String =
-    "La sucursal \"${branchName.ifBlank { "sin nombre" }}\" ${pendingOrdersSummary(pending)}"
+@Suppress("UNUSED_PARAMETER")
+internal fun pendingBranchOrdersMessage(branchName: String, pending: List<OrderResponse>): String = BRANCH_IN_PROCESS_MESSAGE
+
+/** Mensajes exactos de CU-19 a CU-22. */
+internal fun branchCreatedMessage(name: String): String = "Sucursal ${name.trim()} registrada correctamente."
+internal const val BRANCH_UPDATED_MESSAGE = "Sucursal actualizada correctamente."
+internal const val BRANCH_DEACTIVATED_MESSAGE = "Sucursal dada de baja correctamente."
+internal const val BRANCH_DEACTIVATE_ERROR = "No fue posible dar de baja la sucursal. Intente nuevamente."
+internal fun branchDeactivateConfirmation(name: String): String = "¿Confirma la baja de la sucursal ${name.trim()}?"
 
 private const val IN_PROCESS_SUFFIX = "tiene pedidos en proceso. Podrá darse de baja cuando esos pedidos se entreguen o se cancelen."
 
@@ -124,9 +167,9 @@ private const val IN_PROCESS_SUFFIX = "tiene pedidos en proceso. Podrá darse de
 internal fun clientInProcessMessage(clientName: String): String =
     "\"${clientName.ifBlank { "Este cliente" }}\" $IN_PROCESS_SUFFIX"
 
-/** Igual que [clientInProcessMessage], para la baja de una sucursal. */
-internal fun branchInProcessMessage(branchName: String): String =
-    "La sucursal \"${branchName.ifBlank { "sin nombre" }}\" $IN_PROCESS_SUFFIX"
+/** Igual que [clientInProcessMessage], para la baja de una sucursal (CU-22 A1, texto exacto). */
+@Suppress("UNUSED_PARAMETER")
+internal fun branchInProcessMessage(branchName: String): String = BRANCH_IN_PROCESS_MESSAGE
 
 /** La baja no se hizo porque hay pedidos pendientes; su mensaje es el texto del aviso. */
 internal class PendingOrdersException(message: String) : Exception(message)
@@ -136,8 +179,9 @@ internal class PendingOrdersException(message: String) : Exception(message)
  * en ese caso falla con [PendingOrdersException] y el texto del aviso (CU-22, A1).
  */
 internal suspend fun deactivateBranchIfNoPendingOrders(repository: OrderRepository, branch: Branch): Result<Unit> =
-    repository.setBranchActive(branch, active = false).recoverCatching { error ->
-        throw if (error is ApiConflictException) PendingOrdersException(branchInProcessMessage(branch.name)) else error
+    repository.deactivateBranch(branch).recoverCatching { error ->
+        throw if (error is ApiConflictException) PendingOrdersException(branchInProcessMessage(branch.name))
+        else Exception(BRANCH_DEACTIVATE_ERROR, error)
     }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -168,13 +212,16 @@ fun ClientsScreen(
         loadError = null
         repository.getClients().fold(
             onSuccess = { loaded -> clients = sortClients(loaded).also { cache.clients = it } },
-            onFailure = { loadError = it.message }
+            // CU-03 E1: sin resultados parciales.
+            onFailure = { clients = emptyList(); loadError = CLIENT_LOAD_ERROR }
         )
         isLoading = false
     }
 
     val searched = remember(clients, query) { searchClients(clients, query) }
-    val visible = searched.filter { it.isActive == (view == ClientsView.Active) }
+    // CU-03: la asesora solo ve clientes activos; el administrador también puede consultar los inactivos.
+    val showInactive = sessionRol.canManageClients
+    val visible = searched.filter { it.isActive == (!showInactive || view == ClientsView.Active) }
 
     Scaffold(
         containerColor = Background,
@@ -192,13 +239,18 @@ fun ClientsScreen(
                 if (sessionRol.canManageClients) {
                     PrimaryAction("+  Nuevo cliente") { creating = true }
                 }
-                SearchField(query, { query = it }, placeholder = "Buscar cliente")
-                SegmentedTabs(
-                    options = ClientsView.entries,
-                    selected = view,
-                    label = { option -> "${option.label} · ${searched.count { it.isActive == (option == ClientsView.Active) }}" },
-                    onSelected = { view = it }
-                )
+                SearchField(query, { query = it }, placeholder = "Buscar por nombre o teléfono")
+                if (isClientSearchTooShort(query)) {
+                    Text(CLIENT_SEARCH_TOO_SHORT, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                }
+                if (showInactive) {
+                    SegmentedTabs(
+                        options = ClientsView.entries,
+                        selected = view,
+                        label = { option -> "${option.label} · ${searched.count { it.isActive == (option == ClientsView.Active) }}" },
+                        onSelected = { view = it }
+                    )
+                }
             }
             // Deslizar hacia abajo vuelve a consultar los clientes.
             PullToRefreshBox(
@@ -234,7 +286,7 @@ fun ClientsScreen(
                             Text(
                                 when {
                                     clients.isEmpty() -> "Todavía no hay clientes registrados."
-                                    query.isNotBlank() -> "No hay clientes que coincidan con la búsqueda."
+                                    query.isNotBlank() -> CLIENT_SEARCH_NO_MATCH
                                     else -> "No hay clientes ${view.label.lowercase()}."
                                 },
                                 color = Gray,

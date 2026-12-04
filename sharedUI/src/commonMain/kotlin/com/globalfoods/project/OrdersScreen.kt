@@ -57,10 +57,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.globalfoods.project.sharedlogic.network.orders.awaitsPaymentBy
 import com.globalfoods.project.sharedlogic.network.orders.OrderRepository
 import com.globalfoods.project.sharedlogic.network.orders.OrderStatus
 import com.globalfoods.project.sharedlogic.network.orders.orderStatus
 import com.globalfoods.project.sharedlogic.network.core.sessionRol
+import com.globalfoods.project.sharedlogic.network.auth.UserRole
 import kotlinx.coroutines.launch
 
 /** Ordena del pedido más reciente al más antiguo (por fecha de creación y luego por número). */
@@ -76,7 +78,7 @@ internal enum class OrdersView(val label: String) {
     fun includes(order: Order): Boolean = when (OrderStatus.fromCode(order.response?.status ?: 0)) {
         OrderStatus.Delivered -> this == Delivered
         OrderStatus.Cancelled -> this == Cancelled
-        // Creado, Surtido, En reparto y cualquier código desconocido siguen a la vista como activos.
+        // Pendiente, Surtido, En reparto y cualquier código desconocido siguen a la vista como activos.
         else -> this == Active
     }
 }
@@ -117,6 +119,11 @@ fun OrdersScreen(
     // Se conservan al ir al detalle y regresar.
     var view by rememberSaveable { mutableStateOf(OrdersView.Active) }
     var query by rememberSaveable { mutableStateOf("") }
+    // CU-23 (cliente): filtros por estado y por fechas en lugar de las pestañas.
+    val isClient = sessionRol == UserRole.Client
+    var statusFilter by remember { mutableStateOf<OrderStatus?>(null) }
+    var fromFilter by rememberSaveable { mutableStateOf<String?>(null) }
+    var toFilter by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(notice) {
         if (notice != null) {
@@ -131,13 +138,22 @@ fun OrdersScreen(
         loadOrders(
             orderRepository,
             onOrders = { loaded -> orders = sortOrders(loaded).also { cache.orders = it } },
-            onError = { error = it }
+            onError = {
+                if (isClient) {
+                    // CU-23 E1: sin información parcial ni guardada; solo el aviso y Reintentar.
+                    orders = emptyList()
+                    error = "No fue posible consultar sus pedidos. Intente nuevamente."
+                } else error = it
+            }
         )
         isLoading = false
     }
 
     val searched = remember(orders, query) { searchOrders(orders, query) }
-    val visible = remember(searched, view) { searched.filter(view::includes) }
+    val visible = remember(searched, view, isClient, statusFilter, fromFilter, toFilter) {
+        if (isClient) filterOrders(searched, statusFilter, fromFilter, toFilter) else searched.filter(view::includes)
+    }
+    val clientFiltersOn = statusFilter != null || fromFilter != null || toFilter != null
 
     Scaffold(
         containerColor = Background,
@@ -154,7 +170,12 @@ fun OrdersScreen(
             // Búsqueda y pestañas fijas; solo la lista se desplaza.
             PinnedTop(listState) {
                 SearchField(query = query, onQueryChange = { query = it })
-                ViewTabs(orders = searched, selected = view, onSelected = { view = it })
+                if (isClient) {
+                    StatusFilter(selected = statusFilter, onSelected = { statusFilter = it })
+                    DateRangeFilter(from = fromFilter, to = toFilter, onFromChange = { fromFilter = it }, onToChange = { toFilter = it })
+                } else {
+                    ViewTabs(orders = searched, selected = view, onSelected = { view = it })
+                }
             }
             // Deslizar hacia abajo vuelve a consultar los pedidos.
             PullToRefreshBox(
@@ -186,11 +207,15 @@ fun OrdersScreen(
                                 CircularProgressIndicator(color = Green)
                             }
                         }
+                        isClient && dateRangeError(fromFilter, toFilter) != null -> Unit
                         visible.isEmpty() && error == null -> item {
                             Text(
                                 when {
+                                    // CU-23 A1: texto exacto para el cliente sin pedidos.
+                                    orders.isEmpty() && isClient -> "Aún no tiene pedidos registrados."
                                     orders.isEmpty() -> "Todavía no hay pedidos registrados."
                                     query.isNotBlank() -> "No hay pedidos que coincidan con la búsqueda."
+                                    isClient && clientFiltersOn -> "No hay pedidos con esos filtros."
                                     else -> "No hay pedidos ${view.label.lowercase()}."
                                 },
                                 color = Gray,
@@ -203,7 +228,7 @@ fun OrdersScreen(
                             OrderCard(
                                 order = order,
                                 onClick = { onOrderSelected(order) },
-                                onRegisterPayment = if (sessionRol.canRegisterPayment && order.response?.orderStatus?.acceptsPayment == true) {
+                                onRegisterPayment = if (order.response?.awaitsPaymentBy(sessionRol) == true) {
                                     { onRegisterDelivery(order) }
                                 } else null
                             )

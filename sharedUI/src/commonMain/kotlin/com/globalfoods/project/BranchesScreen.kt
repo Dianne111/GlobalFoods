@@ -72,7 +72,9 @@ internal fun sortBranches(branches: List<Branch>, clientId: Int?): List<Branch> 
         .sortedWith(compareByDescending<Branch> { it.status == 1 }.thenBy { it.name.lowercase() })
 
 @Composable
-fun BranchesScreen(onTabSelected: (MainTab) -> Unit) {
+fun BranchesScreen(onTabSelected: (MainTab) -> Unit, onLogout: () -> Unit = {}) {
+    var confirmLogout by remember { mutableStateOf(false) }
+    if (confirmLogout) LogoutConfirmDialog(onDismiss = { confirmLogout = false }, onConfirm = onLogout)
     val repository = remember { OrderRepository() }
     val scope = rememberCoroutineScope()
     val clientId = sessionIdCliente
@@ -97,6 +99,8 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit) {
     var toDeactivate by remember { mutableStateOf<Branch?>(null) }
     var isSaving by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
+    // Mensajes de éxito de CU-19, CU-21 y CU-22.
+    var successNotice by remember { mutableStateOf<String?>(null) }
     var blockedMessage by remember { mutableStateOf<String?>(null) }
 
     val initials = if (realUserName.isNotBlank()) {
@@ -116,16 +120,17 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit) {
         loadError = null
         repository.getBranches(clientId).fold(
             onSuccess = { branches = sortBranches(it, clientId) },
-            onFailure = { loadError = it.message ?: "No se pudieron cargar tus sucursales." }
+            onFailure = { loadError = "No fue posible consultar las sucursales. Intente nuevamente." }
         )
         isLoading = false
     }
 
-    fun runAction(action: suspend () -> Result<Unit>) {
+    fun runAction(successMessage: String? = null, action: suspend () -> Result<Unit>) {
         isSaving = true
         scope.launch {
             action().fold(
                 onSuccess = {
+                    successMessage?.let { successNotice = it }
                     editing = null
                     isEditingPhone = false
                     toDeactivate = null
@@ -295,7 +300,7 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit) {
                     }
                     clientId != null && branches.isEmpty() && loadError == null -> item {
                         Text(
-                            "Aún no tienes sucursales registradas. Agrega la primera para recibir tus pedidos.",
+                            "No tiene sucursales registradas. Agregue una para recibir pedidos a domicilio.",
                             color = Gray,
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center,
@@ -316,7 +321,7 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit) {
                 item {
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(
-                        onClick = { /* Lógica de cerrar sesión */ },
+                        onClick = { confirmLogout = true },
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF5252))
@@ -367,7 +372,7 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit) {
                     phone = phone.trim(),
                     status = if (branch.id == 0) 1 else branch.status
                 )
-                runAction {
+                runAction(if (branch.id == 0) branchCreatedMessage(request.name) else BRANCH_UPDATED_MESSAGE) {
                     if (branch.id == 0) repository.createBranch(request)
                     else repository.updateBranch(branch.id, request)
                 }
@@ -383,7 +388,7 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit) {
                 isSaving = true
                 scope.launch {
                     deactivateBranchIfNoPendingOrders(repository, branch).fold(
-                        onSuccess = { toDeactivate = null },
+                        onSuccess = { toDeactivate = null; successNotice = BRANCH_DEACTIVATED_MESSAGE },
                         onFailure = { e ->
                             toDeactivate = null
                             if (e is PendingOrdersException) blockedMessage = e.message else actionError = e.message
@@ -403,6 +408,14 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit) {
             title = { Text("No se puede dar de baja la sucursal") },
             text = { Text(message) },
             confirmButton = { TextButton(onClick = { blockedMessage = null }) { Text("Aceptar") } }
+        )
+    }
+
+    successNotice?.let { message ->
+        AlertDialog(
+            onDismissRequest = { successNotice = null },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { successNotice = null }) { Text("Aceptar") } }
         )
     }
 
@@ -623,12 +636,8 @@ internal fun BranchDeactivateDialog(
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
         title = { Text("Dar de baja la sucursal") },
-        text = {
-            Text(
-                "\"${branch.name}\" ya no podrá elegirse en pedidos nuevos. " +
-                        "Los pedidos anteriores se conservan y podrás reactivarla cuando quieras."
-            )
-        },
+        // CU-22 paso 5: confirmación con el texto exacto.
+        text = { Text(branchDeactivateConfirmation(branch.name)) },
         confirmButton = {
             TextButton(onClick = onConfirm, enabled = !saving) {
                 Text("Dar de baja", color = Color(0xFFB91C1C))

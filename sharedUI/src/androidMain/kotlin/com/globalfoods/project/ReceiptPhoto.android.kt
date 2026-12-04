@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
+import com.globalfoods.project.sharedlogic.network.orders.MAX_RECEIPT_BYTES
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -129,9 +130,16 @@ private fun compressReceipt(context: Context, uri: Uri): ByteArray? {
         }
     } else decoded
 
-    return ByteArrayOutputStream().use { output ->
-        result.compress(Bitmap.CompressFormat.JPEG, RECEIPT_JPEG_QUALITY, output)
-        result.recycle()
-        output.toByteArray()
-    }
+    // La API acepta hasta 2 MiB: si se pasa, se baja la calidad hasta que quepa.
+    var quality = RECEIPT_JPEG_QUALITY
+    var jpeg: ByteArray
+    do {
+        jpeg = ByteArrayOutputStream().use { output ->
+            result.compress(Bitmap.CompressFormat.JPEG, quality, output)
+            output.toByteArray()
+        }
+        quality -= 15
+    } while (jpeg.size > MAX_RECEIPT_BYTES && quality >= 30)
+    result.recycle()
+    return jpeg.takeIf { it.size <= MAX_RECEIPT_BYTES }
 }
