@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -54,23 +55,34 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.globalfoods.project.sharedlogic.network.orders.MIXED_PAYMENT_PENDING_MESSAGE
+import com.globalfoods.project.sharedlogic.network.orders.DeliveryPayment
+import com.globalfoods.project.sharedlogic.network.orders.DeliveryRegistration
 import com.globalfoods.project.sharedlogic.network.orders.OrderObservations
 import com.globalfoods.project.sharedlogic.network.orders.OrderRepository
 import com.globalfoods.project.sharedlogic.network.orders.OrderResponse
-import com.globalfoods.project.sharedlogic.network.orders.PaymentType
+import com.globalfoods.project.sharedlogic.network.orders.OrderStatus
 import com.globalfoods.project.sharedlogic.network.orders.amountInput
+import com.globalfoods.project.sharedlogic.network.orders.orderStatus
+import com.globalfoods.project.sharedlogic.network.orders.parseAmount
+import com.globalfoods.project.sharedlogic.network.orders.paymentReferenceError
 import com.globalfoods.project.sharedlogic.network.orders.checkDeliveryPayment
 import com.globalfoods.project.sharedlogic.network.orders.remainingForCard
 import com.globalfoods.project.sharedlogic.network.orders.sanitizeAmountInput
+import androidx.compose.runtime.LaunchedEffect
+import com.globalfoods.project.sharedlogic.network.core.sessionRol
+import com.globalfoods.project.sharedlogic.network.orders.SELLER_REQUIRED_MESSAGE
+import com.globalfoods.project.sharedlogic.network.orders.StaffMember
+import com.globalfoods.project.sharedlogic.network.orders.paymentSellerId
+import com.globalfoods.project.sharedlogic.network.core.sessionUserId
+import com.globalfoods.project.sharedlogic.network.orders.mustChooseSeller
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /*
  * Registrar entrega (vendedor/administrador), según la maqueta de la etapa 2. Por ahora es solo la
- * entrega completa: se cobra el total en efectivo, con tarjeta o en ambos (pago mixto), y se puede
- * tomar la foto del comprobante. La foto todavía no se envía (la API aún no la recibe) y la entrega
- * parcial se agrega cuando la API defina cómo guardarla.
+ * entrega completa: se cobra el total en efectivo, con tarjeta o en ambos (pago mixto), con la foto
+ * del comprobante. Se sube la foto, se guarda el pago en PagoPedidosApp y el pedido queda Entregado
+ * (ver DeliveryRegistration). La entrega parcial se agrega cuando la API defina cómo guardarla.
  */
 
 private val DangerRed = Color(0xFFB91C1C)
@@ -84,6 +96,9 @@ internal fun RegisterDeliveryScreen(
     val response = order.response
     val total = response?.total ?: 0.0
     val repository = remember { OrderRepository() }
+    // Recuerda si ya se subió la foto y se guardó el pago, para no duplicarlos al reintentar.
+    val registration = remember(order.id) { DeliveryRegistration(repository, order.id) }
+    var paymentLocked by remember(order.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     // Se propone cobrar todo en efectivo; al cambiarlo, el resto pasa solo a tarjeta.
@@ -92,12 +107,31 @@ internal fun RegisterDeliveryScreen(
     var triedToSave by remember(order.id) { mutableStateOf(false) }
     var saving by remember(order.id) { mutableStateOf(false) }
     var saveError by remember(order.id) { mutableStateOf<String?>(null) }
-    // Foto del comprobante en JPEG; opcional mientras la API no tenga dónde guardarla.
+    // Foto del comprobante en JPEG (opcional); se sube a la API al registrar la entrega.
     var receipt by remember(order.id) { mutableStateOf<ByteArray?>(null) }
     var receiptError by remember(order.id) { mutableStateOf<String?>(null) }
     // Solo el texto libre de Observaciones; la modalidad y la dirección que van antes no se tocan.
     val originalNotes = remember(order.id) { OrderObservations.decode(response?.notes).notes }
     var notes by remember(order.id) { mutableStateOf(originalNotes.take(MAX_ORDER_NOTES)) }
+    // Referencia de la tarjeta o transferencia: la API la exige si MontoTarjeta > 0.
+    var reference by remember(order.id) { mutableStateOf("") }
+    var confirmingDelivery by remember(order.id) { mutableStateOf<DeliveryPayment?>(null) }
+    // Si no cierra la asesora (repartidor o administrador), se elige el asesor de ventas (sección 2.4).
+    val sellerRequired = mustChooseSeller(sessionRol)
+    var sellerId by remember(order.id) { mutableStateOf(response?.sellerId) }
+    var sellers by remember { mutableStateOf<List<StaffMember>>(emptyList()) }
+    var sellersError by remember { mutableStateOf<String?>(null) }
+    var sellersKey by remember { mutableStateOf(0) }
+    LaunchedEffect(sellersKey) {
+        if (!sellerRequired) return@LaunchedEffect
+        sellersError = null
+        repository.getAssignableSellers().fold(
+            onSuccess = { sellers = it },
+            onFailure = { sellersError = "No fue posible cargar los asesores. ${it.message.orEmpty()}".trim() }
+        )
+    }
+    // CU-11: pedido ya Entregado sin pago; solo se registra el cobro y sigue Entregado.
+    val alreadyDelivered = response?.orderStatus == OrderStatus.Delivered
     val photoPicker = rememberReceiptPhotoPicker(
         onPhoto = { receipt = it; receiptError = null },
         onError = { receiptError = it }
@@ -105,7 +139,9 @@ internal fun RegisterDeliveryScreen(
 
     val check = checkDeliveryPayment(total, cash, card)
     val type = check.payment?.type
-    val mixedPending = type == PaymentType.Mixed
+    val referenceError = paymentReferenceError(check.payment, reference)
+    // Con el pago ya guardado, los montos y la foto ya no se pueden cambiar.
+    val editable = !saving && !paymentLocked
 
     PlatformBackHandler(enabled = !saving) { onBack() }
 
@@ -113,7 +149,7 @@ internal fun RegisterDeliveryScreen(
         containerColor = Background,
         topBar = {
             ScreenHeader(
-                eyebrow = "REGISTRAR ENTREGA",
+                eyebrow = if (alreadyDelivered) "REGISTRAR PAGO" else "REGISTRAR ENTREGA",
                 title = "Pedido ${order.number}",
                 onBack = { if (!saving) onBack() }
             )
@@ -153,6 +189,26 @@ internal fun RegisterDeliveryScreen(
                 }
             }
 
+            if (sellerRequired) {
+                DeliverySection(sectionModifier) {
+                    Text("Asesor de ventas", color = Navy, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("Asesor al que pertenece la venta de este pedido.", color = Gray, fontSize = 13.sp)
+                    Spacer(Modifier.height(12.dp))
+                    StaffDropdown(
+                        label = "Asesor de ventas",
+                        selectedId = sellerId,
+                        staff = sellers,
+                        enabled = editable,
+                        allowNone = false,
+                        error = SELLER_REQUIRED_MESSAGE.takeIf { triedToSave && sellerId == null }
+                    ) { sellerId = it; saveError = null }
+                    sellersError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                        TextButton(onClick = { sellersKey++ }) { Text("Reintentar") }
+                    }
+                }
+            }
+
             DeliverySection(sectionModifier) {
                 Text("¿Cómo pagó el cliente?", color = Navy, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text(
@@ -165,7 +221,7 @@ internal fun RegisterDeliveryScreen(
                     label = "Efectivo",
                     icon = Icons.Outlined.Payments,
                     value = cash,
-                    enabled = !saving,
+                    enabled = editable,
                     onValueChange = { text ->
                         cash = sanitizeAmountInput(text)
                         card = remainingForCard(total, cash)
@@ -177,7 +233,7 @@ internal fun RegisterDeliveryScreen(
                     label = "Tarjeta / transferencia",
                     icon = Icons.Outlined.CreditCard,
                     value = card,
-                    enabled = !saving,
+                    enabled = editable,
                     onValueChange = { text ->
                         card = sanitizeAmountInput(text)
                         saveError = null
@@ -189,9 +245,20 @@ internal fun RegisterDeliveryScreen(
                         StatusLine(Icons.Outlined.ErrorOutline, check.error!!, DangerRed)
                     type != null -> StatusLine(Icons.Outlined.CheckCircle, "Cuadra con el total · Pago: ${type.label}", Green)
                 }
-                if (mixedPending) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(MIXED_PAYMENT_PENDING_MESSAGE, color = Gray, fontSize = 13.sp)
+                // Solo cuando parte del pago es con tarjeta o transferencia.
+                if ((check.payment?.card ?: parseAmount(card) ?: 0.0) > 0.0) {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = reference,
+                        onValueChange = { reference = it; saveError = null },
+                        label = { Text("Referencia de tarjeta o transferencia") },
+                        placeholder = { Text("Folio del voucher o de la transferencia") },
+                        isError = referenceError != null && triedToSave,
+                        supportingText = (referenceError?.takeIf { triedToSave })?.let { { Text(it) } },
+                        singleLine = true,
+                        enabled = editable,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
 
@@ -208,17 +275,17 @@ internal fun RegisterDeliveryScreen(
                         )
                         Spacer(Modifier.width(12.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton(onClick = photoPicker::takePhoto, enabled = !saving) {
+                            TextButton(onClick = photoPicker::takePhoto, enabled = editable) {
                                 Text("Tomar otra", color = Navy)
                             }
-                            TextButton(onClick = { receipt = null }, enabled = !saving) {
+                            TextButton(onClick = { receipt = null }, enabled = editable) {
                                 Text("Quitar", color = DangerRed)
                             }
                         }
                     } else {
-                        PhotoButton("Tomar foto", Icons.Outlined.PhotoCamera, !saving, photoPicker::takePhoto)
+                        PhotoButton("Tomar foto", Icons.Outlined.PhotoCamera, editable, photoPicker::takePhoto)
                         Spacer(Modifier.width(10.dp))
-                        PhotoButton("Galería", Icons.Outlined.PhotoLibrary, !saving, photoPicker::pickFromGallery)
+                        PhotoButton("Galería", Icons.Outlined.PhotoLibrary, editable, photoPicker::pickFromGallery)
                     }
                 }
                 receiptError?.let {
@@ -227,7 +294,7 @@ internal fun RegisterDeliveryScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Por ahora es opcional: la foto se enviará cuando la API pueda recibirla.",
+                    "Opcional. Se envía junto con el pago al registrar la entrega.",
                     color = Gray,
                     fontSize = 12.sp
                 )
@@ -251,7 +318,8 @@ internal fun RegisterDeliveryScreen(
             }
 
             Text(
-                "Al confirmar, el pedido quedará Entregado con la fecha de hoy. El pago ya no podrá cambiarse.",
+                if (alreadyDelivered) "Al confirmar se registrará el pago del pedido entregado. El pago ya no podrá cambiarse."
+                else "Al confirmar, el pedido quedará Entregado con la fecha de hoy. El pago ya no podrá cambiarse.",
                 color = Gray,
                 fontSize = 13.sp,
                 textAlign = TextAlign.Center,
@@ -260,19 +328,22 @@ internal fun RegisterDeliveryScreen(
             saveError?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, fontSize = 14.sp, modifier = sectionModifier)
             }
-            Button(
-                onClick = {
-                    triedToSave = true
-                    val payment = check.payment ?: return@Button
+            val submit: (DeliveryPayment) -> Unit = { payment ->
                     saving = true
                     saveError = null
                     val date = currentPaymentDate()
                     scope.launch {
                         try {
-                            val result = withTimeoutOrNull(30_000L) {
+                            // Hasta cinco peticiones: foto, pago, consulta, cambio de estado y confirmación.
+                            val result = withTimeoutOrNull(60_000L) {
                                 // Solo se reescriben las observaciones si el vendedor las cambió.
                                 val changedNotes = notes.trim().takeIf { it != originalNotes.trim() }
-                                repository.registerDelivery(order.id, payment, date, changedNotes)
+                                registration.submit(
+                                    payment, date, changedNotes, receipt, reference,
+                                    // El asesor que registra va en automático; el repartidor manda el elegido.
+                                    sellerId = paymentSellerId(sessionRol, sessionUserId, sellerId),
+                                    sellerRequired = sellerRequired
+                                )
                             } ?: Result.failure(IllegalStateException(
                                 "Se agotó el tiempo para confirmar el guardado. Actualiza el pedido antes de reintentar."
                             ))
@@ -281,16 +352,50 @@ internal fun RegisterDeliveryScreen(
                                 onFailure = { saveError = it.message ?: "No se pudo registrar la entrega." }
                             )
                         } finally {
+                            paymentLocked = registration.savedPayment != null
                             saving = false
                         }
                     }
+            }
+            confirmingDelivery?.let { payment ->
+                AlertDialog(
+                    onDismissRequest = { confirmingDelivery = null },
+                    title = { Text("Confirmar entrega", color = Navy, fontWeight = FontWeight.Bold) },
+                    // RF-REP-02: se pide confirmar antes de registrar la entrega.
+                    text = { Text("¿Confirma que el pedido ${order.number.removePrefix("#")} fue entregado?") },
+                    confirmButton = {
+                        Button(
+                            onClick = { confirmingDelivery = null; submit(payment) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Navy)
+                        ) { Text("Sí, fue entregado") }
+                    },
+                    dismissButton = { TextButton(onClick = { confirmingDelivery = null }) { Text("Cancelar", color = Gray) } }
+                )
+            }
+            Button(
+                onClick = {
+                    triedToSave = true
+                    val payment = check.payment ?: return@Button
+                    if (referenceError != null && !paymentLocked) return@Button
+                    if (sellerRequired && sellerId == null && !paymentLocked) return@Button
+                    // Al entregar (En reparto o recolección) se confirma; un cierre de pedido ya Entregado no.
+                    if (!alreadyDelivered && !paymentLocked) confirmingDelivery = payment else submit(payment)
                 },
-                enabled = !saving && !mixedPending && response != null,
+                enabled = !saving && response != null,
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Navy, contentColor = Color.White),
                 modifier = sectionModifier.height(52.dp)
             ) {
-                Text(if (saving) "Guardando…" else "Registrar entrega", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    when {
+                        saving -> "Guardando…"
+                        paymentLocked -> "Reintentar"
+                        alreadyDelivered -> "Registrar pago"
+                        else -> "Registrar entrega"
+                    },
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
             Spacer(Modifier.height(8.dp))
         }

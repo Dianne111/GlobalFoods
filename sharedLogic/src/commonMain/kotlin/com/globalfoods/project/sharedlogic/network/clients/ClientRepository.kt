@@ -5,6 +5,7 @@ import com.globalfoods.project.sharedlogic.network.core.ensureSuccessWithApiMess
 import com.globalfoods.project.sharedlogic.network.core.globalFoodsClient
 import com.globalfoods.project.sharedlogic.network.core.networkErrorMessage
 import io.ktor.client.call.body
+import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.post
 import io.ktor.client.request.put
@@ -77,19 +78,25 @@ class ClientRepository {
     }
 
     /**
-     * Baja lógica: el cliente se conserva con Estatus 0 (o vuelve a 1 al reactivarlo).
-     * No se usa DELETE /api/clientes/{id} porque borra el registro y su historial.
-     * Si tiene pedidos pendientes, la API responde 409 y falla con [ApiConflictException].
+     * Baja lógica (CU-18) y reactivación: el cliente nunca se borra, solo cambia de Estatus.
+     *  - Baja: DELETE /api/clientes/{id}. La API ya no borra el registro: lo deja con Estatus 0, cierra la
+     *    sesión del cliente (VersionSesion) y responde 409 si tiene pedidos en proceso ([ApiConflictException]).
+     *  - Reactivar: PUT /api/clientes/{id} con Estatus 1 y sus mismos datos.
      */
     suspend fun setActive(client: AdminClient, active: Boolean): Result<Unit> =
-        updateClient(
-            client = client,
-            name = client.name,
-            phone = client.phone.orEmpty(),
-            user = client.user,
-            newPassword = "",
-            active = active
-        )
+        if (active) {
+            updateClient(
+                client = client,
+                name = client.name,
+                phone = client.phone.orEmpty(),
+                user = client.user,
+                newPassword = "",
+                active = true
+            )
+        } else request {
+            val response = globalFoodsClient.delete("$baseUrl/clientes/${client.id}")
+            ensureSuccessWithApiMessage(response, "No se pudo dar de baja al cliente")
+        }
 
     private fun buildRequest(name: String, phone: String, user: String, password: String?, status: Int): ClientRequest {
         require(name.isNotBlank()) { "Escribe el nombre del cliente." }

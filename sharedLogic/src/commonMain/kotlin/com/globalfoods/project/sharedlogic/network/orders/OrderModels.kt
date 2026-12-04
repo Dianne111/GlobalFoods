@@ -2,6 +2,9 @@ package com.globalfoods.project.sharedlogic.network.orders
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.JsonNames
@@ -63,8 +66,52 @@ data class OrderRequest(
     @SerialName("Observaciones") val notes: String? = null,
     @SerialName("lineas") val lines: List<OrderLineRequest>,
     @EncodeDefault @SerialName("MetodoPago") val paymentMethod: Int = 0,
-    @EncodeDefault @SerialName("FechaEntrega") val deliveryDate: Int? = null
+    @EncodeDefault @SerialName("FechaEntrega") val deliveryDate: Int? = null,
+    /** Bitácora de la API (RF-TEC-02): las peticiones de la app móvil van con origen "movil". */
+    @EncodeDefault @SerialName("origen") val origin: String = "movil",
+    /** Motivo del cambio para la bitácora (obligatorio al cancelar o al reportar entrega fallida). */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) @SerialName("MotivoEvento") val eventReason: String? = null,
+    /**
+     * Asignación (solo el administrador; ver assignmentValue). Sin valor no se envía y la API conserva
+     * la asignación; JsonNull la limpia. Por eso toRequest() nunca la copia del pedido.
+     */
+    @EncodeDefault(EncodeDefault.Mode.NEVER) @SerialName("IdAsesor") val sellerId: JsonElement? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) @SerialName("IdRepartidor") val driverId: JsonElement? = null
 )
+
+/** Cambio de estado sin reenviar el pedido (por ahora, iniciar el reparto). */
+@Serializable
+@OptIn(ExperimentalSerializationApi::class)
+data class StatusChangeRequest(
+    @SerialName("Estatus") val status: Int,
+    @EncodeDefault @SerialName("origen") val origin: String = "movil"
+)
+
+/** Corrección de la asignación de un pedido Entregado (solo el administrador). */
+@Serializable
+@OptIn(ExperimentalSerializationApi::class)
+data class AssignmentRequest(
+    @SerialName("IdAsesor") val sellerId: Int,
+    /** JsonNull quita al repartidor. */
+    @SerialName("IdRepartidor") val driverId: JsonElement,
+    @EncodeDefault @SerialName("origen") val origin: String = "movil"
+)
+
+/** Valor de IdAsesor o IdRepartidor para un PUT del administrador: el Id elegido, o null para quitarlo. */
+fun assignmentValue(id: Int?): JsonElement = id?.let(::JsonPrimitive) ?: JsonNull
+
+/** Asesor de ventas o repartidor activo (GET /api/usuarios/asesores y /repartidores). */
+@Serializable
+data class StaffMember(
+    @SerialName("Id") val id: Int,
+    @SerialName("Nombre") val name: String = ""
+)
+
+@Serializable
+data class SellersResponse(@SerialName("asesores") val sellers: List<StaffMember> = emptyList())
+
+@Serializable
+data class DriversResponse(@SerialName("repartidores") val drivers: List<StaffMember> = emptyList())
 
 @Serializable
 data class OrderLineRequest(
@@ -88,11 +135,19 @@ data class OrderResponse(
     @SerialName("lineas") val lines: List<OrderLineResponse> = emptyList(),
     @SerialName("Cliente") val client: Client? = null,
     @SerialName("MetodoPago") val paymentMethod: Int? = null,
-    @SerialName("FechaEntrega") val deliveryDate: Int? = null
+    @SerialName("FechaEntrega") val deliveryDate: Int? = null,
+    /** Referencia del pago con tarjeta o transferencia (PedidosAppVentasHdr.ReferenciasPago). */
+    @SerialName("ReferenciasPago") val paymentReference: String? = null,
+    /** Nombre de la sucursal de entrega (GET /api/pedidos/mios lo incluye aunque se haya dado de baja). */
+    @SerialName("NombreSucursal") val branchName: String? = null,
+    /** Asesor de ventas y repartidor asignados (opcionales). */
+    @SerialName("IdAsesor") val sellerId: Int? = null,
+    @SerialName("IdRepartidor") val driverId: Int? = null
 )
 
 /** El mismo pedido, sin cambios, pero con Estatus Cancelado (para PUT /api/pedidos/{id}). */
-fun cancellationRequest(order: OrderResponse): OrderRequest = order.toRequest().copy(status = OrderStatus.Cancelled.code)
+fun cancellationRequest(order: OrderResponse, reason: String? = null): OrderRequest =
+    order.toRequest().copy(status = OrderStatus.Cancelled.code, eventReason = reason)
 
 fun OrderResponse.toRequest(): OrderRequest = OrderRequest(
     clientId = clientId ?: client?.id,

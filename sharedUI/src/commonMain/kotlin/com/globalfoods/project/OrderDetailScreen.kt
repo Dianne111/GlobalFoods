@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.globalfoods.project.sharedlogic.network.orders.awaitsPaymentBy
 import com.globalfoods.project.sharedlogic.network.auth.UserRole
 import com.globalfoods.project.sharedlogic.network.orders.Branch
 import com.globalfoods.project.sharedlogic.network.orders.Client
@@ -35,6 +36,16 @@ import com.globalfoods.project.sharedlogic.network.orders.OrderResponse
 import com.globalfoods.project.sharedlogic.network.orders.OrderStatus
 import com.globalfoods.project.sharedlogic.network.orders.orderStatus
 import com.globalfoods.project.sharedlogic.network.core.sessionRol
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import com.globalfoods.project.sharedlogic.network.orders.CANCEL_DESCRIPTION_REQUIRED
+import com.globalfoods.project.sharedlogic.network.orders.CANCEL_REASON_REQUIRED
+import com.globalfoods.project.sharedlogic.network.orders.MAX_CANCEL_DESCRIPTION
+import com.globalfoods.project.sharedlogic.network.orders.cancellationReason
+import com.globalfoods.project.sharedlogic.network.orders.cancellationReasonError
+import com.globalfoods.project.sharedlogic.network.orders.cancellationReasons
 import kotlinx.coroutines.launch
 
 /** RF-PED-03: advertencia, sin bloquear, al cancelar un pedido Surtido. */
@@ -64,6 +75,10 @@ fun OrderDetailScreen(
     var assistantError by remember(order.id) { mutableStateOf<String?>(null) }
     var mapError by remember(order.id) { mutableStateOf<String?>(null) }
     var showCancelDialog by remember { mutableStateOf(false) }
+    // Motivo de la cancelación (RF-PED-03); se reinicia cada vez que se abre el diálogo.
+    var cancelChoice by remember(showCancelDialog) { mutableStateOf<String?>(null) }
+    var cancelDescription by remember(showCancelDialog) { mutableStateOf("") }
+    var cancelTried by remember(showCancelDialog) { mutableStateOf(false) }
     var isCancelling by remember { mutableStateOf(false) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var error by remember { mutableStateOf<String?>(null) }
@@ -235,11 +250,54 @@ fun OrderDetailScreen(
                         onDismissRequest = { if (!isCancelling) showCancelDialog = false },
                         title = { Text("Cancelar pedido") },
                         text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.verticalScroll(rememberScrollState())
+                            ) {
                                 if (response?.orderStatus == OrderStatus.Supplied) {
                                     // RF-PED-03: advierte sin bloquear.
                                     Text(SUPPLIED_CANCEL_WARNING, color = Color(0xFFB45309), fontWeight = FontWeight.SemiBold)
                                 }
+                                // RF-PED-03: motivo obligatorio; descripción obligatoria si es "Otro".
+                                Text("Motivo de la cancelación", color = Navy, fontWeight = FontWeight.SemiBold)
+                                Column(Modifier.selectableGroup()) {
+                                    cancellationReasons.forEach { option ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .selectable(
+                                                    selected = cancelChoice == option,
+                                                    enabled = !isCancelling,
+                                                    role = Role.RadioButton
+                                                ) { cancelChoice = option }
+                                                .padding(vertical = 2.dp)
+                                        ) {
+                                            RadioButton(selected = cancelChoice == option, onClick = null, enabled = !isCancelling)
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(option)
+                                        }
+                                    }
+                                }
+                                val reasonError = cancellationReasonError(cancelChoice, cancelDescription)
+                                if (cancelTried && reasonError == CANCEL_REASON_REQUIRED) {
+                                    Text(reasonError, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                                }
+                                OutlinedTextField(
+                                    value = cancelDescription,
+                                    onValueChange = { cancelDescription = it.take(MAX_CANCEL_DESCRIPTION) },
+                                    label = { Text(if (cancelChoice == "Otro") "Descripción" else "Descripción (opcional)") },
+                                    isError = cancelTried && reasonError == CANCEL_DESCRIPTION_REQUIRED,
+                                    supportingText = {
+                                        Text(
+                                            if (cancelTried && reasonError == CANCEL_DESCRIPTION_REQUIRED) reasonError
+                                            else "${cancelDescription.length}/$MAX_CANCEL_DESCRIPTION"
+                                        )
+                                    },
+                                    enabled = !isCancelling,
+                                    minLines = 2,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                                 Text(cancelConfirmationText(order.number))
                             }
                         },
@@ -248,9 +306,11 @@ fun OrderDetailScreen(
                                 enabled = !isCancelling && response != null,
                                 onClick = {
                                     val current = response ?: return@TextButton
+                                    cancelTried = true
+                                    val reason = cancellationReason(cancelChoice, cancelDescription) ?: return@TextButton
                                     isCancelling = true
                                     scope.launch {
-                                        repository.cancelOrder(current).fold(
+                                        repository.cancelOrder(current, reason).fold(
                                             onSuccess = { updated ->
                                                 response = updated ?: current.copy(status = OrderStatus.Cancelled.code)
                                                 showCancelDialog = false
@@ -294,6 +354,9 @@ fun OrderDetailScreen(
                         OrderDetailField("Fecha de creación", formatOrderDate(response?.date))
                         OrderDetailField("Fecha de entrega", formatOrderDate(response?.deliveryDate), "Pendiente de entrega")
                         OrderDetailField("Método de pago", paymentMethodLabel(response?.paymentMethod))
+                        response?.paymentReference?.takeIf { it.isNotBlank() }?.let {
+                            OrderDetailField("Referencia de pago", it)
+                        }
                         OrderDetailField("Método de entrega", deliveryMethod)
                         if (isPickup) {
                             OrderAddressField(PickupLocation.description, label = "Punto de recolección") {
@@ -390,14 +453,24 @@ fun OrderDetailScreen(
                 }
             }
 
-            // Vendedor o administrador, con el pedido En reparto: registra la entrega y el pago.
-            if (sessionRol.canRegisterPayment && response?.orderStatus?.acceptsPayment == true) item {
+            // Administrador: corrige asesor y repartidor de un pedido Entregado (sección 2.4).
+            response?.takeIf { sessionRol.canAssignOrders && it.orderStatus == OrderStatus.Delivered }?.let { current ->
+                item { OrderAssignmentSection(current, onAssigned = { response = it }) }
+            }
+
+            // Quien puede cobrar este pedido según su estado (CU-11): registra la entrega y el pago.
+            if (response?.awaitsPaymentBy(sessionRol) == true) item {
                 Button(
                     onClick = { onRegisterDelivery(summary.copy(client = clientName)) },
                     enabled = !isLoading && !isCancelling,
                     colors = ButtonDefaults.buttonColors(containerColor = Navy),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) { Text("Registrar entrega", fontWeight = FontWeight.Bold) }
+                ) {
+                    Text(
+                        if (response?.orderStatus == OrderStatus.Delivered) "Registrar pago" else "Registrar entrega",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
             // El cliente solo consulta: no ve Editar ni Cancelar.
@@ -413,7 +486,7 @@ fun OrderDetailScreen(
                         ) { Text("Editar pedido", fontWeight = FontWeight.Bold) }
                     } else if (response != null) {
                         Text(
-                            "Solo se pueden editar pedidos en estado CREADO.",
+                            "Solo se pueden editar pedidos en estado PENDIENTE.",
                             color = Gray,
                             fontSize = 12.sp
                         )

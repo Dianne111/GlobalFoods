@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 class OrderStatusTest {
     @Test
     fun mapsTheApiCodesToTheirStatus() {
-        assertEquals(OrderStatus.Created, OrderStatus.fromCode(1))
+        assertEquals(OrderStatus.Pending, OrderStatus.fromCode(1))
         assertEquals(OrderStatus.Supplied, OrderStatus.fromCode(2))
         assertEquals(OrderStatus.InDelivery, OrderStatus.fromCode(3))
         assertEquals(OrderStatus.Delivered, OrderStatus.fromCode(4))
@@ -27,7 +27,7 @@ class OrderStatusTest {
     @Test
     fun ordersCanOnlyBeCancelledBeforeLeavingForDelivery() {
         assertEquals(
-            listOf(OrderStatus.Created, OrderStatus.Supplied),
+            listOf(OrderStatus.Pending, OrderStatus.Supplied),
             OrderStatus.entries.filter { it.isCancellable }
         )
         assertEquals(
@@ -39,7 +39,7 @@ class OrderStatusTest {
     @Test
     fun ordersInDeliveryAreStillInProcess() {
         assertEquals(
-            listOf(OrderStatus.Created, OrderStatus.Supplied, OrderStatus.InDelivery),
+            listOf(OrderStatus.Pending, OrderStatus.Supplied, OrderStatus.InDelivery),
             OrderStatus.entries.filter { it.isInProcess }
         )
     }
@@ -71,7 +71,7 @@ class OrderStatusTest {
 
     @Test
     fun onlyCreatedOrdersAreEditableAndOnlyInDeliveryOnesAcceptPayment() {
-        assertEquals(listOf(OrderStatus.Created), OrderStatus.entries.filter { it.isEditable })
+        assertEquals(listOf(OrderStatus.Pending), OrderStatus.entries.filter { it.isEditable })
         assertEquals(listOf(OrderStatus.InDelivery), OrderStatus.entries.filter { it.acceptsPayment })
         assertFalse(OrderStatus.Cancelled in OrderStatus.flow)
         assertTrue(OrderStatus.flow.zipWithNext().all { (a, b) -> a.code < b.code })

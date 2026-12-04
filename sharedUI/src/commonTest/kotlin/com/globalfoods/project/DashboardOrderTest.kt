@@ -19,7 +19,7 @@ class DashboardOrderTest {
         assertEquals("María López", order.client)
         assertEquals("Sucursal Centro", order.destination)
         val pickup = toOrder(response.copy(notes = "Recolección en congeladora · Entrega 25/11/2026"), mapOf(42 to client))
-        assertEquals("Recolección", pickup.destination)
+        assertEquals("Recolección en congeladora", pickup.destination)
         assertEquals("María López", pickup.client)
     }
 

@@ -13,6 +13,16 @@ import com.globalfoods.project.sharedlogic.network.auth.UserRole
 import com.globalfoods.project.sharedlogic.network.clients.AdminClient
 import com.globalfoods.project.sharedlogic.network.core.sessionRol
 import com.globalfoods.project.sharedlogic.network.orders.OrderResponse
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import com.globalfoods.project.sharedlogic.network.core.SESSION_EXPIRED_MESSAGE
+import com.globalfoods.project.sharedlogic.network.core.SessionEvents
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -36,6 +46,8 @@ fun App() {
         var origenEntrega by remember { mutableStateOf("Pedidos") }
         // Aviso que muestra la lista de pedidos al regresar (por ejemplo, tras registrar la entrega).
         var avisoPedidos by remember { mutableStateOf<String?>(null) }
+        // Aviso que muestra el login al llegar (CU-02: sesión expirada).
+        var avisoLogin by remember { mutableStateOf<String?>(null) }
         // Solo se ofrece a clientes después de que la API confirma un pedido nuevo.
         var mostrarAsistente by remember { mutableStateOf(false) }
         // Posición de las listas: se conserva al ir a un detalle y regresar; se reinicia al cerrar sesión.
@@ -80,6 +92,21 @@ fun App() {
             sesion++
             pantallaActual = "Login"
         }
+
+        // CU-02: la API respondió 401 o pasaron 8 horas sin usar la app → se limpia la sesión y se avisa.
+        val sesionExpirada by SessionEvents.expired.collectAsState()
+        LaunchedEffect(sesionExpirada) {
+            if (sesionExpirada && pantallaActual != "Login" && pantallaActual != "Splash") {
+                cerrarSesion()
+                avisoLogin = SESSION_EXPIRED_MESSAGE
+            }
+        }
+        LaunchedEffect(sesion, pantallaActual == "Login") {
+            while (pantallaActual != "Login" && pantallaActual != "Splash") {
+                if (SessionEvents.isInactive()) SessionEvents.expire()
+                delay(60_000)
+            }
+        }
         val abrirEntrega: (Order, String) -> Unit = { order, origen ->
             pedidoEntrega = order
             origenEntrega = origen
@@ -103,6 +130,17 @@ fun App() {
             if (!mostrarAsistente) atras?.invoke()
         }
 
+        // Cada toque cuenta como actividad para el cierre por inactividad (CU-02).
+        Box(
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        SessionEvents.markActivity()
+                    }
+                }
+            }
+        ) {
         when (pantallaActual) {
             "Splash" -> {
                 SplashScreen(
@@ -113,11 +151,13 @@ fun App() {
                 LoginScreen(
                     onLoginSuccess = {
                         pantallaActual = "Dashboard"
-                    }
+                    },
+                    notice = avisoLogin,
+                    onNoticeShown = { avisoLogin = null }
                 )
             }
             "Dashboard" -> {
-                // El cliente tiene su propio Inicio (sin inventario); asesoras y administradores, el panel de ventas.
+                // Cada rol tiene su Inicio: el cliente, el repartidor y el panel de ventas (asesora y administrador).
                 if (sessionRol == UserRole.Client) {
                     ClientHomeScreen(
                         refreshKey = refreshDashboard,
@@ -132,6 +172,16 @@ fun App() {
                         onOrderSelected = { order -> abrirDetalle(order, "Dashboard") },
                         onTabSelected = abrirPestana,
                         onLogout = cerrarSesion
+                    )
+                } else if (sessionRol == UserRole.DeliveryDriver) {
+                    // El repartidor solo ve su pantalla de reparto (CU-10).
+                    DeliveryRouteScreen(
+                        refreshKey = refreshDashboard,
+                        onOrderSelected = { order -> abrirDetalle(order, "Dashboard") },
+                        onRegisterDelivery = { order -> abrirEntrega(order, "Dashboard") },
+                        onLogout = cerrarSesion,
+                        notice = avisoPedidos,
+                        onNoticeShown = { avisoPedidos = null }
                     )
                 } else {
                     DashboardScreen(
@@ -149,7 +199,7 @@ fun App() {
                 }
             }
             "Sucursales" -> {
-                BranchesScreen(onTabSelected = abrirPestana)
+                BranchesScreen(onTabSelected = abrirPestana, onLogout = cerrarSesion)
             }
             "Clientes" -> {
                 ClientsScreen(
@@ -280,6 +330,7 @@ fun App() {
                     pantallaActual = "Detalles"
                 }
             }
+        }
         }
 
         if (mostrarAsistente) {

@@ -40,6 +40,8 @@ import globalfoods.sharedui.generated.resources.global_foods_logo
 import org.jetbrains.compose.resources.painterResource
 
 // Imports de red
+import com.globalfoods.project.sharedlogic.network.orders.OrderStatus
+import com.globalfoods.project.sharedlogic.network.orders.orderStatus
 import com.globalfoods.project.sharedlogic.network.auth.UserRole
 import com.globalfoods.project.sharedlogic.network.core.sessionIdCliente
 import com.globalfoods.project.sharedlogic.network.core.sessionNombreUsuario
@@ -102,6 +104,7 @@ fun DashboardScreen(
     var isValidadorCorte by remember { mutableStateOf(false) }
 
     LaunchedEffect(refreshKey, pullKey) {
+        if (!sessionRol.canSeeInventory) return@LaunchedEffect
         val resultado = dashboardRepository.obtenerInventario()
         isLoadingInventario = false
 
@@ -182,8 +185,11 @@ fun DashboardScreen(
             }
 
             // El botón queda fijo arriba; el inventario y los pedidos se desplazan debajo.
-            PinnedTop(listState) {
-                NewOrderButton(onClick = onNewOrder)
+            // CU-05: solo la asesora registra pedidos desde aquí (el administrador supervisa).
+            if (sessionRol.canCreateOrders) {
+                PinnedTop(listState) {
+                    NewOrderButton(onClick = onNewOrder)
+                }
             }
             PullToRefreshBox(
                 isRefreshing = refreshing,
@@ -203,6 +209,8 @@ fun DashboardScreen(
                 ) {
                     item {
                         Spacer(Modifier.height(7.dp))
+                        // CU-04: el inventario lo consulta la asesora; el administrador solo consulta clientes.
+                        if (sessionRol.canSeeInventory) {
                         SectionLabel("INVENTARIO")
                         Spacer(Modifier.height(8.dp))
 
@@ -217,6 +225,7 @@ fun DashboardScreen(
                         }
 
                         Spacer(Modifier.height(18.dp))
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             SectionLabel("PEDIDOS ACTUALES")
                             Spacer(Modifier.weight(1f))
@@ -431,6 +440,9 @@ internal suspend fun loadOrders(
                 return@fold
             }
             onOrders(response.map { toOrder(it) })
+            // Nombres de clientes y sucursales solo para quien puede consultarlos (asesora y administrador).
+            // El repartidor no tiene ese permiso: sus pedidos ya traen la dirección en Observaciones.
+            if (!sessionRol.canSeeClients) return@fold
             val needsClients = response.any {
                 it.clientId != null && it.client?.name.isNullOrBlank() &&
                         OrderObservations.decode(it.notes).delivery?.clientName.isNullOrBlank()
@@ -442,7 +454,8 @@ internal suspend fun loadOrders(
                         clientsById = clients.associateBy { it.id }
                         onOrders(response.map { toOrder(it, clientsById) })
                     },
-                    onFailure = { onError("No se pudieron cargar los nombres de los clientes.") }
+                    // Los pedidos ya se mostraron: sin los nombres solo se ve "Nombre no disponible".
+                    onFailure = { }
                 )
             }
             // El formato web no duplica el nombre de la sucursal dentro de Observaciones.
@@ -457,7 +470,7 @@ internal suspend fun loadOrders(
             }
             onOrders(response.map { toOrder(it, clientsById, branchNames) })
         },
-        onFailure = { onError("No se pudieron cargar los pedidos.") }
+        onFailure = { onError(it.message ?: "No se pudieron cargar los pedidos.") }
     )
 }
 
@@ -482,6 +495,9 @@ internal fun visibleToCurrentUser(
     else orders.filter { clientId != null && (it.clientId ?: it.client?.id) == clientId }
 
 /** Convierte la fecha de la API (yyyyMMdd) a dd/MM/yyyy. */
+/** CU-23: así se muestra un pedido sin sucursal (IdSucursal null o 0). */
+internal const val PICKUP_DESTINATION = "Recolección en congeladora"
+
 internal fun formatOrderDate(date: Int?): String? {
     val digits = date?.toString()?.takeIf { it.length == 8 && it.all(Char::isDigit) } ?: return null
     return "${digits.substring(6, 8)}/${digits.substring(4, 6)}/${digits.substring(0, 4)}"
@@ -507,15 +523,18 @@ internal fun toOrder(
         status = statusLabel(response.status),
         statusColor = statusColor(response.status),
         elapsed = formatOrderDate(response.deliveryDate)?.let { "Entrega $it" }
-            ?: formatOrderDate(response.date)?.let { "Creado $it" } ?: "Sin fecha",
+            ?: formatOrderDate(response.date)?.let { "Registrado $it" } ?: "Sin fecha",
         accent = statusColor(response.status),
         totalKg = "${response.totalKg} kg",
         products = response.lines.map { OrderProduct(it.size, it.price, it.quantity, it.subtotal) },
         id = response.id,
         response = response.copy(client = client),
+        // CU-23: nombre de la sucursal o "Recolección en congeladora".
         destination = when {
-            delivery?.method == "Recolección" -> "Recolección"
+            delivery?.method == "Recolección" -> PICKUP_DESTINATION
             !delivery?.branchName.isNullOrBlank() -> delivery?.branchName.orEmpty()
+            !response.branchName.isNullOrBlank() -> response.branchName.orEmpty()
+            (response.branchId ?: 0) <= 0 -> PICKUP_DESTINATION
             else -> response.branchId?.let { id ->
                 branchNames[id] ?: client?.branches?.firstOrNull { it.id == id && it.clientId == client.id }?.name
             }.orEmpty()
@@ -663,6 +682,8 @@ enum class MainTab(val label: String) {
 /** Pestañas que ve cada rol. El cliente administra sus sucursales en lugar del catálogo de clientes. */
 internal fun tabsFor(role: UserRole): List<MainTab> = when (role) {
     UserRole.Administrator, UserRole.Seller -> listOf(MainTab.Inicio, MainTab.Pedidos, MainTab.Clientes)
+    // El repartidor trabaja en una sola pantalla de reparto, sin barra inferior.
+    UserRole.DeliveryDriver -> emptyList()
     UserRole.Client -> listOf(MainTab.Inicio, MainTab.Pedidos, MainTab.Sucursales)
 }
 
@@ -740,7 +761,11 @@ internal fun OrderCard(order: Order, onClick: () -> Unit, onRegisterPayment: (()
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Navy, contentColor = Color.White)
                     ) {
-                        Text("Registrar entrega", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            if (order.response?.orderStatus == OrderStatus.Delivered) "Registrar pago" else "Registrar entrega",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
                     }
                 }
             }
