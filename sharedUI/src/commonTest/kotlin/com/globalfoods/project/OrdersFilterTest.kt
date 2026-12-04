@@ -48,11 +48,12 @@ class OrdersFilterTest {
         assertEquals(listOf(MainTab.Inicio, MainTab.Pedidos, MainTab.Clientes), tabsFor(UserRole.Administrator))
         assertEquals(listOf(MainTab.Inicio, MainTab.Pedidos, MainTab.Clientes), tabsFor(UserRole.Seller))
         assertEquals(listOf(MainTab.Inicio, MainTab.Pedidos, MainTab.Sucursales), tabsFor(UserRole.Client))
+        assertEquals(emptyList(), tabsFor(UserRole.DeliveryDriver))
     }
 
     @Test
     fun formatsTheApiDateForTheCard() {
-        assertEquals("Creado 20/11/2026", orders[1].elapsed)
+        assertEquals("Registrado 20/11/2026", orders[1].elapsed)
         val delivered = toOrder(OrderResponse(id = 31, status = 4, date = 20261120, deliveryDate = 20261122))
         assertEquals("Entrega 22/11/2026", delivered.elapsed)
         assertEquals(true, OrdersView.Delivered.includes(delivered))
