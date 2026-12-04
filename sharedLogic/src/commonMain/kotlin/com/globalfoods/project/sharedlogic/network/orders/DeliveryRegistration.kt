@@ -4,8 +4,8 @@ package com.globalfoods.project.sharedlogic.network.orders
  * Registro de una entrega en tres pasos:
  *  1. Sube la foto del comprobante (si hay) y obtiene su IdComprobante.
  *  2. Guarda lo cobrado en PagoPedidosApp.
- *  3. Confirma que el pedido quedó Entregado (la API lo marca al registrar el pago) y guarda
- *     las observaciones si cambiaron.
+ *  3. Si las observaciones cambiaron, las guarda. Si no, no hace falta consultar el pedido: la API
+ *     lo deja Entregado al registrar el pago (y el repartidor puede no tener permiso de consultarlo).
  *
  * Recuerda qué pasos ya se hicieron: si falla el paso 3 y el vendedor reintenta, no se vuelve a
  * subir la foto ni a registrar el pago, para no duplicarlos. Una instancia por pedido en pantalla.
@@ -27,7 +27,9 @@ class DeliveryRegistration(private val repository: OrderRepository, private val 
         reference: String? = null,
         /** IdAsesor del pedido; el repartidor está obligado a mandarlo. */
         sellerId: Int? = null,
-        sellerRequired: Boolean = false
+        sellerRequired: Boolean = false,
+        /** El pedido como se mostró en pantalla; con él se arma el resultado sin volver a consultarlo. */
+        current: OrderResponse? = null
     ): Result<OrderResponse> {
         val record = savedPayment ?: run {
             if (payment.type == PaymentType.Pending) {
@@ -61,6 +63,7 @@ class DeliveryRegistration(private val repository: OrderRepository, private val 
             repository.registerPaymentRecord(newRecord).getOrElse { return Result.failure(it) }
             newRecord.also { savedPayment = it }
         }
+        if (notes == null && current != null) return Result.success(deliveredAfterPayment(current, record))
         return repository.confirmDelivery(orderId, record.type, record.date, notes, paymentRecorded = true)
             .recoverCatching { error ->
                 throw Exception(
@@ -71,3 +74,15 @@ class DeliveryRegistration(private val repository: OrderRepository, private val 
             }
     }
 }
+
+/**
+ * Cómo queda el pedido después de registrar su pago (CU-11 paso 8): Entregado, con la forma de pago,
+ * la referencia y la fecha de entrega (si ya estaba Entregado conserva la suya).
+ */
+fun deliveredAfterPayment(order: OrderResponse, payment: PaymentRecordRequest): OrderResponse = order.copy(
+    status = OrderStatus.Delivered.code,
+    paymentMethod = payment.type,
+    deliveryDate = order.deliveryDate?.takeIf { it > 0 } ?: payment.date,
+    paymentReference = payment.reference ?: order.paymentReference,
+    sellerId = payment.sellerId ?: order.sellerId
+)

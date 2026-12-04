@@ -50,6 +50,7 @@ import com.globalfoods.project.sharedlogic.network.dashboard.DashboardRepository
 import com.globalfoods.project.sharedlogic.network.dashboard.ArticuloInventario
 import com.globalfoods.project.sharedlogic.network.orders.Client
 import com.globalfoods.project.sharedlogic.network.orders.OrderObservations
+import com.globalfoods.project.sharedlogic.network.orders.Branch
 import com.globalfoods.project.sharedlogic.network.orders.OrderRepository
 import com.globalfoods.project.sharedlogic.network.orders.paymentMethodLabel
 import com.globalfoods.project.sharedlogic.network.orders.OrderResponse
@@ -440,9 +441,8 @@ internal suspend fun loadOrders(
                 return@fold
             }
             onOrders(response.map { toOrder(it) })
-            // Nombres de clientes y sucursales solo para quien puede consultarlos (asesora y administrador).
-            // El repartidor no tiene ese permiso: sus pedidos ya traen la dirección en Observaciones.
-            if (!sessionRol.canSeeClients) return@fold
+            // Nombres, teléfonos y sucursales de los clientes. Si el rol no puede consultarlos (repartidor),
+            // la API los rechaza y los pedidos se quedan con lo que traen; no es un error de la pantalla.
             val needsClients = response.any {
                 it.clientId != null && it.client?.name.isNullOrBlank() &&
                         OrderObservations.decode(it.notes).delivery?.clientName.isNullOrBlank()
@@ -458,17 +458,18 @@ internal suspend fun loadOrders(
                     onFailure = { }
                 )
             }
-            // El formato web no duplica el nombre de la sucursal dentro de Observaciones.
-            val branchNames = mutableMapOf<Int, String>()
+            // El formato web no siempre trae el nombre ni la dirección de la sucursal en Observaciones.
+            val branchesById = mutableMapOf<Int, Branch>()
             val clientsWithBranches = response.filter {
-                (it.branchId ?: 0) > 0 && OrderObservations.decode(it.notes).delivery?.branchName.isNullOrBlank()
+                val delivery = OrderObservations.decode(it.notes).delivery
+                (it.branchId ?: 0) > 0 && (delivery?.branchName.isNullOrBlank() || delivery?.address.isNullOrBlank())
             }.mapNotNull { it.clientId ?: it.client?.id }.distinct()
             for (clientId in clientsWithBranches) {
                 orderRepository.getBranches(clientId).onSuccess { branches ->
-                    branchNames.putAll(branches.associate { it.id to it.name })
+                    branchesById.putAll(branches.associateBy { it.id })
                 }
             }
-            onOrders(response.map { toOrder(it, clientsById, branchNames) })
+            onOrders(response.map { toOrder(it, clientsById, branchesById.mapValues { it.value.name }, branchesById) })
         },
         onFailure = { onError(it.message ?: "No se pudieron cargar los pedidos.") }
     )
@@ -506,7 +507,9 @@ internal fun formatOrderDate(date: Int?): String? {
 internal fun toOrder(
     response: OrderResponse,
     clientsById: Map<Int, Client> = emptyMap(),
-    branchNames: Map<Int, String> = emptyMap()
+    branchNames: Map<Int, String> = emptyMap(),
+    /** Sucursales conocidas por Id, para la dirección y las referencias de la entrega. */
+    branchesById: Map<Int, Branch> = emptyMap()
 ): Order {
     val client = response.client?.takeIf { it.name.isNotBlank() }
         ?: response.clientId?.let { clientsById[it] }
@@ -514,11 +517,15 @@ internal fun toOrder(
     val delivery = OrderObservations.decode(response.notes).delivery
     val clientName = delivery?.clientName?.takeIf { it.isNotBlank() }
         ?: client?.name?.takeIf { it.isNotBlank() }
+        ?: response.clientName?.takeIf { it.isNotBlank() }
         ?: "Nombre no disponible"
+    val branch = response.branchId?.let { id ->
+        branchesById[id] ?: client?.branches?.firstOrNull { it.id == id }
+    }
     return Order(
         number = "#${response.id}",
         client = clientName,
-        total = "$${response.total}",
+        total = formatMoney(response.total),
         items = "${response.lines.size} Items",
         status = statusLabel(response.status),
         statusColor = statusColor(response.status),
@@ -529,15 +536,23 @@ internal fun toOrder(
         products = response.lines.map { OrderProduct(it.size, it.price, it.quantity, it.subtotal) },
         id = response.id,
         response = response.copy(client = client),
+        // Dirección, referencias y teléfono de la entrega (RF-REP-01).
+        address = delivery?.address?.takeIf { it.isNotBlank() }
+            ?: response.deliveryAddress?.takeIf { it.isNotBlank() }
+            ?: branch?.address.orEmpty(),
+        references = delivery?.references?.takeIf { it.isNotBlank() }
+            ?: response.deliveryReferences?.takeIf { it.isNotBlank() }.orEmpty(),
+        phone = delivery?.phone?.takeIf { it.isNotBlank() }
+            ?: client?.phone?.takeIf { it.isNotBlank() }
+            ?: response.clientPhone?.takeIf { it.isNotBlank() }
+            ?: branch?.phone.orEmpty(),
         // CU-23: nombre de la sucursal o "Recolección en congeladora".
         destination = when {
             delivery?.method == "Recolección" -> PICKUP_DESTINATION
             !delivery?.branchName.isNullOrBlank() -> delivery?.branchName.orEmpty()
             !response.branchName.isNullOrBlank() -> response.branchName.orEmpty()
             (response.branchId ?: 0) <= 0 -> PICKUP_DESTINATION
-            else -> response.branchId?.let { id ->
-                branchNames[id] ?: client?.branches?.firstOrNull { it.id == id && it.clientId == client.id }?.name
-            }.orEmpty()
+            else -> response.branchId?.let { id -> branchNames[id] ?: branch?.name }.orEmpty()
         }
     )
 }
@@ -794,8 +809,12 @@ data class Order(
     val products: List<OrderProduct> = emptyList(),
     val id: Int = 0,
     val response: OrderResponse? = null,
-    /** A dónde va el pedido: nombre de la sucursal o "Recolección". */
-    val destination: String = ""
+    /** A dónde va el pedido: nombre de la sucursal o "Recolección en congeladora". */
+    val destination: String = "",
+    /** Dirección, referencias y teléfono de la entrega (vacíos si no se conocen). */
+    val address: String = "",
+    val references: String = "",
+    val phone: String = ""
 )
 
 val orders = listOf(

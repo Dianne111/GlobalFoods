@@ -342,7 +342,8 @@ internal fun RegisterDeliveryScreen(
                                     payment, date, changedNotes, receipt, reference,
                                     // El asesor que registra va en automático; el repartidor manda el elegido.
                                     sellerId = paymentSellerId(sessionRol, sessionUserId, sellerId),
-                                    sellerRequired = sellerRequired
+                                    sellerRequired = sellerRequired,
+                                    current = response
                                 )
                             } ?: Result.failure(IllegalStateException(
                                 "Se agotó el tiempo para confirmar el guardado. Actualiza el pedido antes de reintentar."
