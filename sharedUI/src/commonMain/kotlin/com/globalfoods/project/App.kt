@@ -13,6 +13,16 @@ import com.globalfoods.project.sharedlogic.network.auth.UserRole
 import com.globalfoods.project.sharedlogic.network.clients.AdminClient
 import com.globalfoods.project.sharedlogic.network.core.sessionRol
 import com.globalfoods.project.sharedlogic.network.orders.OrderResponse
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import com.globalfoods.project.sharedlogic.network.core.SESSION_EXPIRED_MESSAGE
+import com.globalfoods.project.sharedlogic.network.core.SessionEvents
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -31,6 +41,15 @@ fun App() {
         var pedidoBase by remember { mutableStateOf<OrderResponse?>(null) }
         // Cliente abierto desde la pestaña Clientes (administrador/vendedor)
         var clienteSeleccionado by remember { mutableStateOf<AdminClient?>(null) }
+        // Pedido al que se le registra la entrega y pantalla a la que se regresa al terminar.
+        var pedidoEntrega by remember { mutableStateOf<Order?>(null) }
+        var origenEntrega by remember { mutableStateOf("Pedidos") }
+        // Aviso que muestra la lista de pedidos al regresar (por ejemplo, tras registrar la entrega).
+        var avisoPedidos by remember { mutableStateOf<String?>(null) }
+        // Aviso que muestra el login al llegar (CU-02: sesión expirada).
+        var avisoLogin by remember { mutableStateOf<String?>(null) }
+        // Solo se ofrece a clientes después de que la API confirma un pedido nuevo.
+        var mostrarAsistente by remember { mutableStateOf(false) }
         // Posición de las listas: se conserva al ir a un detalle y regresar; se reinicia al cerrar sesión.
         var sesion by remember { mutableStateOf(0) }
         val inicioListState = remember(sesion) { LazyListState() }
@@ -66,9 +85,32 @@ fun App() {
             pedidoEnEdicion = null
             pedidoBase = null
             clienteSeleccionado = null
+            pedidoEntrega = null
+            avisoPedidos = null
+            mostrarAsistente = false
             pantallaLista = "Dashboard"
             sesion++
             pantallaActual = "Login"
+        }
+
+        // CU-02: la API respondió 401 o pasaron 8 horas sin usar la app → se limpia la sesión y se avisa.
+        val sesionExpirada by SessionEvents.expired.collectAsState()
+        LaunchedEffect(sesionExpirada) {
+            if (sesionExpirada && pantallaActual != "Login" && pantallaActual != "Splash") {
+                cerrarSesion()
+                avisoLogin = SESSION_EXPIRED_MESSAGE
+            }
+        }
+        LaunchedEffect(sesion, pantallaActual == "Login") {
+            while (pantallaActual != "Login" && pantallaActual != "Splash") {
+                if (SessionEvents.isInactive()) SessionEvents.expire()
+                delay(60_000)
+            }
+        }
+        val abrirEntrega: (Order, String) -> Unit = { order, origen ->
+            pedidoEntrega = order
+            origenEntrega = origen
+            pantallaActual = "RegistrarEntrega"
         }
         val abrirDetalle: (Order, String) -> Unit = { order, origen ->
             pedidoSeleccionado = order
@@ -84,8 +126,21 @@ fun App() {
             "DetalleCliente" -> { { pantallaActual = "Clientes" } }
             else -> null
         }
-        PlatformBackHandler(enabled = atras != null) { atras?.invoke() }
+        PlatformBackHandler(enabled = mostrarAsistente || atras != null) {
+            if (!mostrarAsistente) atras?.invoke()
+        }
 
+        // Cada toque cuenta como actividad para el cierre por inactividad (CU-02).
+        Box(
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        SessionEvents.markActivity()
+                    }
+                }
+            }
+        ) {
         when (pantallaActual) {
             "Splash" -> {
                 SplashScreen(
@@ -96,11 +151,13 @@ fun App() {
                 LoginScreen(
                     onLoginSuccess = {
                         pantallaActual = "Dashboard"
-                    }
+                    },
+                    notice = avisoLogin,
+                    onNoticeShown = { avisoLogin = null }
                 )
             }
             "Dashboard" -> {
-                // El cliente tiene su propio Inicio (sin inventario); asesoras y administradores, el panel de ventas.
+                // Cada rol tiene su Inicio: el cliente, el repartidor y el panel de ventas (asesora y administrador).
                 if (sessionRol == UserRole.Client) {
                     ClientHomeScreen(
                         refreshKey = refreshDashboard,
@@ -115,6 +172,16 @@ fun App() {
                         onOrderSelected = { order -> abrirDetalle(order, "Dashboard") },
                         onTabSelected = abrirPestana,
                         onLogout = cerrarSesion
+                    )
+                } else if (sessionRol == UserRole.DeliveryDriver) {
+                    // El repartidor solo ve su pantalla de reparto (CU-10).
+                    DeliveryRouteScreen(
+                        refreshKey = refreshDashboard,
+                        onOrderSelected = { order -> abrirDetalle(order, "Dashboard") },
+                        onRegisterDelivery = { order -> abrirEntrega(order, "Dashboard") },
+                        onLogout = cerrarSesion,
+                        notice = avisoPedidos,
+                        onNoticeShown = { avisoPedidos = null }
                     )
                 } else {
                     DashboardScreen(
@@ -132,7 +199,7 @@ fun App() {
                 }
             }
             "Sucursales" -> {
-                BranchesScreen(onTabSelected = abrirPestana)
+                BranchesScreen(onTabSelected = abrirPestana, onLogout = cerrarSesion)
             }
             "Clientes" -> {
                 ClientsScreen(
@@ -170,7 +237,10 @@ fun App() {
                     onOrderSelected = { order -> abrirDetalle(order, "Pedidos") },
                     onTabSelected = abrirPestana,
                     listState = pedidosListState,
-                    cache = listas
+                    cache = listas,
+                    onRegisterDelivery = { order -> abrirEntrega(order, "Pedidos") },
+                    notice = avisoPedidos,
+                    onNoticeShown = { avisoPedidos = null }
                 )
             }
             "NuevoPedido" -> {
@@ -184,6 +254,7 @@ fun App() {
                         pedidoBase = null
                         refreshDashboard++
                         pantallaActual = "Dashboard"
+                        mostrarAsistente = sessionRol == UserRole.Client
                     },
                     onLogout = cerrarSesion
                 )
@@ -204,10 +275,36 @@ fun App() {
                         onEdit = { response ->
                             pedidoEnEdicion = response
                             pantallaActual = "EditarPedido"
-                        }
+                        },
+                        onRegisterDelivery = { abrirEntrega(it, "Detalles") }
                     )
                 } else {
                     pantallaActual = pantallaLista
+                }
+            }
+            "RegistrarEntrega" -> {
+                val order = pedidoEntrega
+
+                if (order != null) {
+                    RegisterDeliveryScreen(
+                        order = order,
+                        onBack = {
+                            pedidoEntrega = null
+                            pantallaActual = origenEntrega
+                        },
+                        onDelivered = { updated ->
+                            pedidoEntrega = null
+                            refreshDashboard++
+                            if (origenEntrega == "Detalles") {
+                                pedidoSeleccionado = toOrder(updated)
+                            } else {
+                                avisoPedidos = "Pedido entregado exitosamente"
+                            }
+                            pantallaActual = origenEntrega
+                        }
+                    )
+                } else {
+                    pantallaActual = origenEntrega
                 }
             }
             "EditarPedido" -> {
@@ -233,6 +330,11 @@ fun App() {
                     pantallaActual = "Detalles"
                 }
             }
+        }
+        }
+
+        if (mostrarAsistente) {
+            OrderCreatedAssistantDialog(onFinished = { mostrarAsistente = false })
         }
     }
 }

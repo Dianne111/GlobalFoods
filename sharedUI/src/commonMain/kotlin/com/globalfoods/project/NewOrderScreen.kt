@@ -21,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -276,6 +275,9 @@ fun NewOrderScreen(
     var showDiscardDialog by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
+    // RF-PED-01: pedido listo para registrar, esperando la confirmación con el total; y el aviso de éxito.
+    var pendingOrder by remember { mutableStateOf<OrderRequest?>(null) }
+    var createdNotice by remember { mutableStateOf<String?>(null) }
     var isSaving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -410,17 +412,9 @@ fun NewOrderScreen(
     }
 
     if (showSettings) {
-        AlertDialog(
+        AppSettingsDialog(
             onDismissRequest = { showSettings = false },
-            title = { Text("Configuración", color = Navy, fontWeight = FontWeight.Bold) },
-            text = {
-                TextButton(onClick = onLogout) {
-                    Icon(Icons.Outlined.Logout, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Cerrar sesión")
-                }
-            },
-            confirmButton = {}
+            onLogout = onLogout
         )
     }
 
@@ -473,7 +467,7 @@ fun NewOrderScreen(
                 onFormChange = { form = it },
                 onEdit = { step = NewOrderStep.Details },
                 onProducts = { step = if (isClient) NewOrderStep.Catalog else NewOrderStep.Details },
-                submitLabel = if (isEditing) "Guardar cambios" else "Registrar pedido pendiente",
+                submitLabel = if (isEditing) "Guardar cambios" else "Registrar Nuevo Pedido",
                 onSubmit = {
                     if ((form.clientId ?: 0) <= 0) {
                         saveError = SELECT_CLIENT_MESSAGE
@@ -528,20 +522,18 @@ fun NewOrderScreen(
                             OrderLineRequest(it.codigoProducto, it.talla, quantity, it.precio, quantity * it.precio)
                         }
                     )
-                    isSaving = true
                     saveError = null
-                    scope.launch {
-                        if (orderToEdit != null) {
+                    if (orderToEdit != null) {
+                        isSaving = true
+                        scope.launch {
                             orderRepository.updateOrder(orderToEdit.id, request).fold(
                                 onSuccess = { isSaving = false; onOrderUpdated(it) },
                                 onFailure = { isSaving = false; saveError = it.message }
                             )
-                        } else {
-                            orderRepository.createOrder(request).fold(
-                                onSuccess = { isSaving = false; onOrderCreated() },
-                                onFailure = { isSaving = false; saveError = it.message }
-                            )
                         }
+                    } else {
+                        // RF-PED-01: antes de registrar se confirma con el total.
+                        pendingOrder = request
                     }
                 },
                 modifier = Modifier.padding(insets)
@@ -561,6 +553,38 @@ fun NewOrderScreen(
         )
     }
 
+    pendingOrder?.let { request ->
+        AlertDialog(
+            onDismissRequest = { pendingOrder = null },
+            title = { Text("Registrar pedido") },
+            text = { Text(createOrderConfirmation(request.total)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingOrder = null
+                        isSaving = true
+                        scope.launch {
+                            orderRepository.createOrder(request).fold(
+                                onSuccess = { isSaving = false; createdNotice = orderCreatedMessage(it.id) },
+                                onFailure = { isSaving = false; saveError = createOrderErrorMessage(it) }
+                            )
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Navy)
+                ) { Text("Registrar") }
+            },
+            dismissButton = { TextButton(onClick = { pendingOrder = null }) { Text("Cancelar") } }
+        )
+    }
+    createdNotice?.let { message ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Pedido registrado") },
+            text = { Text(message) },
+            confirmButton = { TextButton(onClick = { createdNotice = null; onOrderCreated() }) { Text("Aceptar") } }
+        )
+    }
+
     if (isSaving) {
         AlertDialog(
             onDismissRequest = {},
@@ -577,6 +601,23 @@ fun NewOrderScreen(
             confirmButton = { TextButton(onClick = { saveError = null }) { Text("Aceptar") } }
         )
     }
+}
+
+/** RF-PED-01: confirmación antes de registrar el pedido. */
+internal fun createOrderConfirmation(total: Double): String = "¿Confirma el registro del pedido por ${formatMoney(total)}?"
+
+/** RF-PED-01: registro exitoso. */
+internal fun orderCreatedMessage(id: Int): String = "Pedido #$id registrado correctamente."
+
+/** RF-PED-01: cliente sin sucursales activas. */
+internal const val NO_BRANCHES_FOR_ORDER_MESSAGE =
+    "No tiene sucursales registradas. Agregue una o elija recolección en congeladora."
+
+/** RF-PED-01: error al registrar; se agrega el motivo que dé la API, si lo hay. */
+internal fun createOrderErrorMessage(error: Throwable): String {
+    val base = "No fue posible registrar el pedido. Intente nuevamente."
+    val detail = error.message?.takeIf { it.isNotBlank() && it != base }
+    return if (detail == null) base else base + "\n" + detail
 }
 
 @Composable
@@ -821,8 +862,7 @@ private fun DetailsStep(
                     Text(branchesError, color = Color(0xFFB91C1C), fontSize = 12.sp)
                 } else if (selectedClientBranches.isEmpty()) {
                     Text(
-                        if (isClient) "No tienes sucursales registradas. Agrégalas en la pestaña Sucursales o elige Recolección."
-                        else "La API no devolvió sucursales para este cliente.",
+                        NO_BRANCHES_FOR_ORDER_MESSAGE,
                         color = Color(0xFFB91C1C),
                         fontSize = 12.sp
                     )
@@ -839,12 +879,14 @@ private fun DetailsStep(
             DateField(form.deliveryDate, onClick = onDatePicker)
             shown.date?.let { FieldError(it) }
             FormField(
-                "Observaciones",
+                "Observaciones (opcional)",
                 form.notes,
                 { onFormChange(form.copy(notes = if (isClient) it else it.take(MAX_ORDER_NOTES))) },
                 singleLine = false,
                 error = shown.notes,
-                hint = if (isClient) null else "${form.notes.length}/$MAX_ORDER_NOTES"
+                hint = if (isClient) null else "${form.notes.length}/$MAX_ORDER_NOTES",
+                // Mismo texto de ayuda que el formulario de la app web.
+                placeholder = "Indicaciones para almacén o reparto (máximo $MAX_ORDER_NOTES caracteres)"
             )
             val hasProducts = form.quantities.values.any { it.toDoubleOrNull()?.let { value -> value > 0 } == true }
             val hasClient = (form.clientId ?: 0) > 0
@@ -1114,9 +1156,10 @@ private fun DateField(value: String, onClick: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DateSelectionDialog(
+internal fun DateSelectionDialog(
     initialValue: String,
     allowPastDates: Boolean = false,
+    headline: String = "Selecciona la fecha de creación",
     onDismissRequest: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
@@ -1173,7 +1216,7 @@ private fun DateSelectionDialog(
             },
             headline = {
                 Text(
-                    "Selecciona la fecha de creación",
+                    headline,
                     color = Gray,
                     fontSize = 11.sp,
                     maxLines = 1
@@ -1262,13 +1305,16 @@ private fun FormField(
     /** Mensaje en rojo debajo del campo (borde y etiqueta en rojo). */
     error: String? = null,
     /** Ayuda en gris debajo del campo cuando no hay error. */
-    hint: String? = null
+    hint: String? = null,
+    /** Texto en gris dentro del campo mientras está vacío. */
+    placeholder: String? = null
 ) {
     val supporting = error ?: hint
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
+        placeholder = placeholder?.let { { Text(it) } },
         isError = error != null,
         supportingText = supporting?.let { { Text(it) } },
         modifier = Modifier.fillMaxWidth(),

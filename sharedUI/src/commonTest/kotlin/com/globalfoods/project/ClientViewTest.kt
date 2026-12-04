@@ -113,8 +113,10 @@ class ClientViewTest {
                 ).encode()
             )
         )
-        assertEquals("Recolección", pickup.destination)
-        assertEquals("", toOrder(OrderResponse(id = 3)).destination)
+        assertEquals("Recolección en congeladora", pickup.destination)
+        // CU-23: sin IdSucursal (null o 0) es recolección en congeladora.
+        assertEquals("Recolección en congeladora", toOrder(OrderResponse(id = 3)).destination)
+        assertEquals("Sucursal Norte", toOrder(OrderResponse(id = 4, branchId = 9, branchName = "Sucursal Norte")).destination)
     }
 
     @Test
