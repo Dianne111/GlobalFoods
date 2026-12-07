@@ -453,6 +453,9 @@ fun OrderDetailScreen(
                 }
             }
 
+            // CU-12: historial del pedido (eventos que devuelve GET /api/pedidos/{id}).
+            item { OrderHistorySection(response?.events.orEmpty(), loading = isLoading) }
+
             // Administrador: corrige asesor y repartidor de un pedido Entregado (sección 2.4).
             response?.takeIf { sessionRol.canAssignOrders && it.orderStatus == OrderStatus.Delivered }?.let { current ->
                 item { OrderAssignmentSection(current, onAssigned = { response = it }) }

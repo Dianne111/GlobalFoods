@@ -151,7 +151,9 @@ data class OrderResponse(
     @JsonNames("ReferenciasSucursal") @SerialName("ReferenciasEntrega") val deliveryReferences: String? = null,
     /** Asesor de ventas y repartidor asignados (opcionales). */
     @SerialName("IdAsesor") val sellerId: Int? = null,
-    @SerialName("IdRepartidor") val driverId: Int? = null
+    @SerialName("IdRepartidor") val driverId: Int? = null,
+    /** Historial del pedido (CU-12); solo viene en GET /api/pedidos/{id}. */
+    @SerialName("eventos") val events: List<OrderEvent> = emptyList()
 )
 
 /** El mismo pedido, sin cambios, pero con Estatus Cancelado (para PUT /api/pedidos/{id}). */

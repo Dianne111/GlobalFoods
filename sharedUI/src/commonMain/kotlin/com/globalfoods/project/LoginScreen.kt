@@ -26,6 +26,9 @@ import globalfoods.sharedui.generated.resources.global_foods_logo
 
 import com.globalfoods.project.sharedlogic.network.auth.AuthRepository
 import com.globalfoods.project.sharedlogic.network.auth.LOGIN_EMPTY_MESSAGE
+import com.globalfoods.project.sharedlogic.network.auth.LOGIN_INVALID_MESSAGE
+import com.globalfoods.project.sharedlogic.network.core.NO_CONNECTION_MESSAGE
+import com.globalfoods.project.sharedlogic.network.core.NO_SERVER_MESSAGE
 
 @Composable
 fun LoginScreen(
@@ -42,6 +45,8 @@ fun LoginScreen(
     var showDialog by remember { mutableStateOf(false) }
     var dialogMessage by remember { mutableStateOf("") }
     var emptyFields by remember { mutableStateOf(false) }
+    // RF-ACC-01: error de acceso que se muestra arriba del botón Ingresar.
+    var loginError by remember { mutableStateOf<String?>(null) }
     // Aviso al llegar, por ejemplo "Su sesión expiró. Inicie sesión nuevamente." (CU-02).
     LaunchedEffect(notice) {
         if (notice != null) {
@@ -123,7 +128,7 @@ fun LoginScreen(
 
                     OutlinedTextField(
                         value = username,
-                        onValueChange = { username = it },
+                        onValueChange = { username = it; loginError = null },
                         placeholder = { Text("Usuario") },
                         leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = primaryBlue) },
                         shape = RoundedCornerShape(12.dp),
@@ -135,7 +140,7 @@ fun LoginScreen(
 
                     OutlinedTextField(
                         value = password,
-                        onValueChange = { password = it },
+                        onValueChange = { password = it; loginError = null },
                         placeholder = { Text("Contraseña") },
                         leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = primaryBlue) },
                         visualTransformation = PasswordVisualTransformation(),
@@ -151,9 +156,20 @@ fun LoginScreen(
 
                     Spacer(modifier = Modifier.height(24.dp))
 
+                    loginError?.let {
+                        Text(
+                            it,
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 14.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                        )
+                    }
+
                     Button(
                         onClick = {
                             if (username.isNotBlank() && password.isNotBlank()) {
+                                loginError = null
                                 isLoading = true
                                 coroutineScope.launch {
                                     val resultado = authRepository.iniciarSesion(username, password)
@@ -164,9 +180,15 @@ fun LoginScreen(
                                             onLoginSuccess() // Si es exitoso, avisa a App.kt para navegar
                                         },
                                         onFailure = { error ->
-                                            // Si falla, lanza la alerta
-                                            dialogMessage = error.message ?: "Error desconocido"
-                                            showDialog = true
+                                            val message = error.message ?: LOGIN_INVALID_MESSAGE
+                                            // RF-ACC-01: sin servidor o sin conexión, mensaje emergente;
+                                            // credenciales, cuenta inactiva o bloqueo, arriba del botón Ingresar.
+                                            if (message == NO_SERVER_MESSAGE || message == NO_CONNECTION_MESSAGE) {
+                                                dialogMessage = message
+                                                showDialog = true
+                                            } else {
+                                                loginError = message
+                                            }
                                         }
                                     )
                                 }
@@ -182,7 +204,7 @@ fun LoginScreen(
                         if (isLoading) {
                             CircularProgressIndicator(color = Color.White, modifier = Modifier.size(24.dp))
                         } else {
-                            Text("Iniciar Sesión", color = Color.White, fontSize = 16.sp)
+                            Text("Ingresar", color = Color.White, fontSize = 16.sp)
                         }
                     }
 

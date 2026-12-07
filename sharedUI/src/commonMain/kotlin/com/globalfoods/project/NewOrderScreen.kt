@@ -63,6 +63,8 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.globalfoods.project.sharedlogic.network.core.NetworkStatus
+import com.globalfoods.project.sharedlogic.network.core.NO_CONNECTION_MESSAGE
 import kotlinx.coroutines.launch
 import com.globalfoods.project.sharedlogic.network.auth.UserRole
 import com.globalfoods.project.sharedlogic.network.core.sessionIdCliente
@@ -215,7 +217,7 @@ internal fun editableInventory(inventory: List<ArticuloInventario>, order: Order
     }
     val missing = lines.values
         .filter { line -> inventory.none { it.talla == line.size } }
-        .map { line -> ArticuloInventario(line.productCode, line.size, line.price, 0.0, line.quantity) }
+        .map { line -> ArticuloInventario(codigoProducto = line.productCode, talla = line.size, precio = line.price, master = 0.0, cantidadKg = line.quantity) }
     return merged + missing
 }
 
@@ -469,6 +471,11 @@ fun NewOrderScreen(
                 onProducts = { step = if (isClient) NewOrderStep.Catalog else NewOrderStep.Details },
                 submitLabel = if (isEditing) "Guardar cambios" else "Registrar Nuevo Pedido",
                 onSubmit = {
+                    // RNF-DIS-01: sin conexión no se registran pedidos.
+                    if (!NetworkStatus.online.value) {
+                        saveError = NO_CONNECTION_MESSAGE
+                        return@SummaryStep
+                    }
                     if ((form.clientId ?: 0) <= 0) {
                         saveError = SELECT_CLIENT_MESSAGE
                         return@SummaryStep
