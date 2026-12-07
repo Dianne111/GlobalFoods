@@ -57,9 +57,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.globalfoods.project.sharedlogic.network.clients.AdminClient
+import com.globalfoods.project.sharedlogic.network.clients.ClientRepository
+import com.globalfoods.project.sharedlogic.network.core.ApiConflictException
 import com.globalfoods.project.sharedlogic.network.core.sessionIdCliente
 import com.globalfoods.project.sharedlogic.network.core.sessionNombreUsuario
-import com.globalfoods.project.sharedlogic.network.core.sessionTelefono // <--- Importamos el teléfono de sesión
 import com.globalfoods.project.sharedlogic.network.orders.Branch
 import com.globalfoods.project.sharedlogic.network.orders.BranchRequest
 import com.globalfoods.project.sharedlogic.network.orders.OrderRepository
@@ -72,12 +74,15 @@ internal fun sortBranches(branches: List<Branch>, clientId: Int?): List<Branch> 
         .sortedWith(compareByDescending<Branch> { it.status == 1 }.thenBy { it.name.lowercase() })
 
 @Composable
-fun BranchesScreen(onTabSelected: (MainTab) -> Unit, onLogout: () -> Unit = {}) {
-    var confirmLogout by remember { mutableStateOf(false) }
-    if (confirmLogout) LogoutConfirmDialog(onDismiss = { confirmLogout = false }, onConfirm = onLogout)
+fun BranchesScreen(
+    onTabSelected: (MainTab) -> Unit,
+    onLogout: () -> Unit
+) {
     val repository = remember { OrderRepository() }
+    val clientRepository = remember { ClientRepository() }
     val scope = rememberCoroutineScope()
     val clientId = sessionIdCliente
+
     var branches by remember { mutableStateOf<List<Branch>>(emptyList()) }
     var isLoading by remember { mutableStateOf(clientId != null) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -86,21 +91,16 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit, onLogout: () -> Unit = {}) 
     val rawName = try { sessionNombreUsuario.toString() } catch (e: Exception) { "" }
     val realUserName = if (rawName.isBlank() || rawName == "null") "Victoria Adahi" else rawName
 
-    // --- TELÉFONO OBTENIDO DE LA SESIÓN DE LA API ---
-    val rawPhone = try { sessionTelefono.toString() } catch (e: Exception) { "" }
-    val initialPhone = if (rawPhone.isBlank() || rawPhone == "null") "No registrado" else rawPhone
-    var userPhone by remember { mutableStateOf(initialPhone) }
+    // Estados para los datos de la API
+    var currentClient by remember { mutableStateOf<AdminClient?>(null) }
+    var userPhone by remember { mutableStateOf("Cargando...") }
+    var userUsername by remember { mutableStateOf("Cargando...") }
 
-    var telegramUser by remember { mutableStateOf("") }
-
-    // Estados para controlar los diálogos de edición
+    // Estados para controlar los diálogos
     var editing by remember { mutableStateOf<Branch?>(null) }
-    var isEditingPhone by remember { mutableStateOf(false) }
     var toDeactivate by remember { mutableStateOf<Branch?>(null) }
     var isSaving by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
-    // Mensajes de éxito de CU-19, CU-21 y CU-22.
-    var successNotice by remember { mutableStateOf<String?>(null) }
     var blockedMessage by remember { mutableStateOf<String?>(null) }
 
     val initials = if (realUserName.isNotBlank()) {
@@ -118,21 +118,35 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit, onLogout: () -> Unit = {}) 
         if (clientId == null) return@LaunchedEffect
         isLoading = true
         loadError = null
+
+        // 1. Cargar sucursales
         repository.getBranches(clientId).fold(
             onSuccess = { branches = sortBranches(it, clientId) },
-            onFailure = { loadError = "No fue posible consultar las sucursales. Intente nuevamente." }
+            onFailure = { loadError = it.message ?: "No se pudieron cargar tus sucursales." }
         )
+
+        // 2. Cargar perfil de cliente real (Teléfono y Usuario)
+        clientRepository.getClient(clientId).fold(
+            onSuccess = { client ->
+                currentClient = client
+                userPhone = client.phone?.takeIf { it.isNotBlank() } ?: "No registrado"
+                userUsername = client.user.ifBlank { "No registrado" }
+            },
+            onFailure = {
+                userPhone = "No disponible"
+                userUsername = "No disponible"
+            }
+        )
+
         isLoading = false
     }
 
-    fun runAction(successMessage: String? = null, action: suspend () -> Result<Unit>) {
+    fun runAction(action: suspend () -> Result<Unit>) {
         isSaving = true
         scope.launch {
             action().fold(
                 onSuccess = {
-                    successMessage?.let { successNotice = it }
                     editing = null
-                    isEditingPhone = false
                     toDeactivate = null
                     reloadKey++
                 },
@@ -223,18 +237,8 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit, onLogout: () -> Unit = {}) 
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 DataFieldItem(label = "Nombre", value = realUserName, showEdit = false)
-                                DataFieldItem(
-                                    label = "Teléfono",
-                                    value = userPhone,
-                                    showEdit = true,
-                                    onEditClick = { isEditingPhone = true }
-                                )
-                                DataFieldItem(
-                                    label = "Usuario Telegram",
-                                    value = telegramUser.ifEmpty { "--------" },
-                                    showEdit = true,
-                                    onEditClick = {}
-                                )
+                                DataFieldItem(label = "Usuario", value = userUsername, showEdit = false)
+                                DataFieldItem(label = "Teléfono", value = userPhone, showEdit = false)
                             }
                         }
                     }
@@ -300,7 +304,7 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit, onLogout: () -> Unit = {}) 
                     }
                     clientId != null && branches.isEmpty() && loadError == null -> item {
                         Text(
-                            "No tiene sucursales registradas. Agregue una para recibir pedidos a domicilio.",
+                            "Aún no tienes sucursales registradas. Agrega la primera para recibir tus pedidos.",
                             color = Gray,
                             fontSize = 13.sp,
                             textAlign = TextAlign.Center,
@@ -309,7 +313,7 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit, onLogout: () -> Unit = {}) 
                     }
                     else -> items(branches, key = { it.id }) { branch ->
                         BranchCard(
-                            branch,
+                            branch = branch,
                             onEdit = { editing = branch },
                             onDeactivate = { toDeactivate = branch },
                             onReactivate = { runAction { repository.setBranchActive(branch, active = true) } }
@@ -321,7 +325,7 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit, onLogout: () -> Unit = {}) 
                 item {
                     Spacer(Modifier.height(8.dp))
                     OutlinedButton(
-                        onClick = { confirmLogout = true },
+                        onClick = onLogout,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF5252))
@@ -340,25 +344,6 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit, onLogout: () -> Unit = {}) 
         }
     }
 
-    // --- DIÁLOGO PARA EDITAR TELÉFONO ---
-    if (isEditingPhone) {
-        PhoneEditDialog(
-            currentPhone = userPhone,
-            saving = isSaving,
-            onDismiss = { if (!isSaving) isEditingPhone = false },
-            onSave = { newPhone ->
-                isSaving = true
-                scope.launch {
-                    userPhone = newPhone
-                    // Opcional: si tienes un método en tu repositorio para actualizar el teléfono en backend,
-                    // puedes llamarlo aquí.
-                    isEditingPhone = false
-                    isSaving = false
-                }
-            }
-        )
-    }
-
     editing?.let { branch ->
         BranchDialog(
             branch = branch,
@@ -372,7 +357,7 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit, onLogout: () -> Unit = {}) 
                     phone = phone.trim(),
                     status = if (branch.id == 0) 1 else branch.status
                 )
-                runAction(if (branch.id == 0) branchCreatedMessage(request.name) else BRANCH_UPDATED_MESSAGE) {
+                runAction {
                     if (branch.id == 0) repository.createBranch(request)
                     else repository.updateBranch(branch.id, request)
                 }
@@ -387,14 +372,22 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit, onLogout: () -> Unit = {}) 
             onConfirm = {
                 isSaving = true
                 scope.launch {
+                    // Llamamos a la función que valida e intenta dar de baja en el servidor
                     deactivateBranchIfNoPendingOrders(repository, branch).fold(
-                        onSuccess = { toDeactivate = null; successNotice = BRANCH_DEACTIVATED_MESSAGE },
+                        onSuccess = {
+                            toDeactivate = null
+                            reloadKey++
+                        },
                         onFailure = { e ->
                             toDeactivate = null
-                            if (e is PendingOrdersException) blockedMessage = e.message else actionError = e.message
+                            // Si tiene pedidos pendientes o la API devuelve conflicto, mostramos el mensaje de bloqueo
+                            if (e is ApiConflictException || e.message?.contains("pendiente", ignoreCase = true) == true) {
+                                blockedMessage = e.message ?: "No se puede dar de baja la sucursal porque tiene pedidos pendientes."
+                            } else {
+                                actionError = e.message ?: "No se pudo dar de baja la sucursal."
+                            }
                         }
                     )
-                    reloadKey++
                     isSaving = false
                 }
             },
@@ -411,14 +404,6 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit, onLogout: () -> Unit = {}) 
         )
     }
 
-    successNotice?.let { message ->
-        AlertDialog(
-            onDismissRequest = { successNotice = null },
-            text = { Text(message) },
-            confirmButton = { TextButton(onClick = { successNotice = null }) { Text("Aceptar") } }
-        )
-    }
-
     actionError?.let { message ->
         AlertDialog(
             onDismissRequest = { actionError = null },
@@ -427,45 +412,6 @@ fun BranchesScreen(onTabSelected: (MainTab) -> Unit, onLogout: () -> Unit = {}) 
             confirmButton = { TextButton(onClick = { actionError = null }) { Text("Aceptar") } }
         )
     }
-}
-
-// --- COMPONENTE DE DIÁLOGO PARA EDITAR EL TELÉFONO ---
-@Composable
-internal fun PhoneEditDialog(
-    currentPhone: String,
-    saving: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit
-) {
-    var phone by remember { mutableStateOf(currentPhone) }
-    val valid = phone.isNotBlank()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Editar teléfono", color = Navy, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = { value -> phone = value.filter { it.isDigit() || it in " +-()" }.take(20) },
-                    label = { Text("Número de teléfono") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(phone) }, enabled = valid && !saving) {
-                Text(if (saving) "Guardando…" else "Guardar")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !saving) {
-                Text("Cancelar")
-            }
-        }
-    )
 }
 
 @Composable
@@ -636,8 +582,12 @@ internal fun BranchDeactivateDialog(
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
         title = { Text("Dar de baja la sucursal") },
-        // CU-22 paso 5: confirmación con el texto exacto.
-        text = { Text(branchDeactivateConfirmation(branch.name)) },
+        text = {
+            Text(
+                "\"${branch.name}\" ya no podrá elegirse en pedidos nuevos. " +
+                        "Los pedidos anteriores se conservan y podrás reactivarla cuando quieras."
+            )
+        },
         confirmButton = {
             TextButton(onClick = onConfirm, enabled = !saving) {
                 Text("Dar de baja", color = Color(0xFFB91C1C))
@@ -646,3 +596,4 @@ internal fun BranchDeactivateDialog(
         dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancelar") } }
     )
 }
+

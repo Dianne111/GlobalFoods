@@ -50,7 +50,12 @@ class ClientRepository {
         response.body<List<AdminClient>>()
     }
 
-    suspend fun createClient(name: String, phone: String, user: String, password: String): Result<Unit> = request {
+    suspend fun createClient(
+        name: String,
+        phone: String,
+        user: String,
+        password: String
+    ): Result<Unit> = request {
         require(password.isNotBlank()) { "Escribe una contraseña para el cliente." }
         val body = buildRequest(name, phone, user, password, status = 1)
         val response = globalFoodsClient.post("$baseUrl/clientes") {
@@ -69,7 +74,13 @@ class ClientRepository {
         newPassword: String,
         active: Boolean
     ): Result<Unit> = request {
-        val body = buildRequest(name, phone, user, newPassword.ifBlank { null }, status = if (active) 1 else 0)
+        val body = buildRequest(
+            name,
+            phone,
+            user,
+            newPassword.ifBlank { null },
+            status = if (active) 1 else 0
+        )
         val response = globalFoodsClient.put("$baseUrl/clientes/${client.id}") {
             contentType(ContentType.Application.Json)
             setBody(body)
@@ -98,7 +109,13 @@ class ClientRepository {
             ensureSuccessWithApiMessage(response, "No se pudo dar de baja al cliente")
         }
 
-    private fun buildRequest(name: String, phone: String, user: String, password: String?, status: Int): ClientRequest {
+    private fun buildRequest(
+        name: String,
+        phone: String,
+        user: String,
+        password: String?,
+        status: Int
+    ): ClientRequest {
         require(name.isNotBlank()) { "Escribe el nombre del cliente." }
         require(user.isNotBlank()) { "Escribe el usuario con el que el cliente iniciará sesión." }
         return ClientRequest(
@@ -118,6 +135,18 @@ class ClientRepository {
         } catch (e: ApiConflictException) {
             Result.failure(e)
         } catch (e: Throwable) {
-            Result.failure(Exception(networkErrorMessage(e) ?: e.message ?: "Error de comunicación con el servidor", e))
+            Result.failure(
+                Exception(
+                    networkErrorMessage(e) ?: e.message ?: "Error de comunicación con el servidor",
+                    e
+                )
+            )
         }
+
+    /** Obtiene los datos detallados de un cliente por su ID (usuario, nombre y teléfono). */
+    suspend fun getClient(id: Int): Result<AdminClient> = request {
+        val response = globalFoodsClient.get("$baseUrl/clientes/$id")
+        ensureSuccessWithApiMessage(response, "No se pudo obtener la información del cliente")
+        response.body<AdminClient>()
+    }
 }
