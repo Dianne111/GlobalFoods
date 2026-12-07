@@ -149,7 +149,9 @@ fun App() {
                 }
             }
             "Sucursales" -> {
-                BranchesScreen(onTabSelected = abrirPestana)
+                BranchesScreen(
+                    onTabSelected = abrirPestana,
+                    onLogout = cerrarSesion)
             }
             "Clientes" -> {
                 ClientsScreen(
