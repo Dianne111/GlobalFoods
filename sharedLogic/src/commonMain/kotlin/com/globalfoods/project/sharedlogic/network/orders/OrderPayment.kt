@@ -2,7 +2,7 @@ package com.globalfoods.project.sharedlogic.network.orders
 
 enum class OrderPaymentMethod(val code: Int, val label: String) {
     Cash(1, "Efectivo"),
-    CardOrTransfer(2, "Tarjeta / transferencia");
+    CardOrTransfer(2, "Transferencia");
 
     companion object {
         fun fromCode(code: Int?): OrderPaymentMethod? = entries.firstOrNull { it.code == code }

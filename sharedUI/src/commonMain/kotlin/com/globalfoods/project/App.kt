@@ -23,6 +23,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import com.globalfoods.project.sharedlogic.network.core.SESSION_EXPIRED_MESSAGE
 import com.globalfoods.project.sharedlogic.network.core.SessionEvents
 import kotlinx.coroutines.delay
+import com.globalfoods.project.sharedlogic.network.orders.CLOSING_SUCCESS_MESSAGE
+import com.globalfoods.project.sharedlogic.network.core.NetworkStatus
 import kotlinx.coroutines.launch
 
 @Composable
@@ -130,6 +132,8 @@ fun App() {
             if (!mostrarAsistente) atras?.invoke()
         }
 
+        NetworkMonitor()
+        val enLinea by NetworkStatus.online.collectAsState()
         // Cada toque cuenta como actividad para el cierre por inactividad (CU-02).
         Box(
             Modifier.fillMaxSize().pointerInput(Unit) {
@@ -300,7 +304,7 @@ fun App() {
                             if (origenEntrega == "Detalles") {
                                 pedidoSeleccionado = toOrder(updated)
                             } else {
-                                avisoPedidos = "Pedido entregado exitosamente"
+                                avisoPedidos = CLOSING_SUCCESS_MESSAGE
                             }
                             pantallaActual = origenEntrega
                         }
@@ -333,6 +337,11 @@ fun App() {
                 }
             }
         }
+        }
+
+        // RNF-DIS-01: aviso fijo mientras no hay conexión.
+        if (!enLinea) {
+            Box(Modifier.fillMaxSize()) { OfflineBanner() }
         }
 
         if (mostrarAsistente) {

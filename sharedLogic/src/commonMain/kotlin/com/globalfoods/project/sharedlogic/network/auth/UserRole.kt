@@ -22,8 +22,11 @@ enum class UserRole {
     /** Consultar productos y existencias (CU-04): la asesora y el administrador (inventario en Inicio). */
     val canSeeInventory: Boolean get() = this == Seller || this == Administrator
 
-    /** Registrar pedidos (CU-05): la asesora y el cliente (este, solo los suyos). */
-    val canCreateOrders: Boolean get() = this == Seller || this == Client
+    /**
+     * Registrar pedidos (CU-05): la asesora y el cliente (este, solo los suyos). El administrador también,
+     * por decisión del equipo (la Tabla 2 del documento no lo incluye).
+     */
+    val canCreateOrders: Boolean get() = this == Seller || this == Client || this == Administrator
 
     /** Modificar pedidos (CU-06): solo la asesora. */
     val canEditOrders: Boolean get() = this == Seller

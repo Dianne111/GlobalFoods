@@ -50,6 +50,7 @@ import com.globalfoods.project.sharedlogic.network.dashboard.DashboardRepository
 import com.globalfoods.project.sharedlogic.network.dashboard.ArticuloInventario
 import com.globalfoods.project.sharedlogic.network.orders.Client
 import com.globalfoods.project.sharedlogic.network.orders.OrderObservations
+import com.globalfoods.project.sharedlogic.network.clients.ClientRepository
 import com.globalfoods.project.sharedlogic.network.orders.Branch
 import com.globalfoods.project.sharedlogic.network.orders.OrderRepository
 import com.globalfoods.project.sharedlogic.network.orders.paymentMethodLabel
@@ -248,7 +249,9 @@ fun DashboardScreen(
                         }
                     }
 
-                    items(orderItems) { order ->
+                    // Inicio muestra solo los pedidos en proceso (Pendiente, Surtido y En reparto);
+                    // los entregados y cancelados se consultan en la pestaña Pedidos.
+                    items(orderItems.filter { it.response?.orderStatus?.isInProcess == true }) { order ->
                         OrderCard(order, onClick = { onOrderSelected(order) })
                         Spacer(Modifier.height(10.dp))
                     }
@@ -457,6 +460,16 @@ internal suspend fun loadOrders(
                     // Los pedidos ya se mostraron: sin los nombres solo se ve "Nombre no disponible".
                     onFailure = { }
                 )
+                // /clientes/activos no trae a los clientes dados de baja ni a los que aún no tienen
+                // sucursal activa; sus pedidos se completan con la lista completa (GET /api/clientes).
+                val missing = response.mapNotNull { it.clientId }.filter { id -> clientsById[id] == null }.toSet()
+                if (missing.isNotEmpty() && sessionRol.canSeeClients) {
+                    ClientRepository().getClients().onSuccess { all ->
+                        clientsById = clientsById + all.filter { it.id in missing }
+                            .associate { it.id to Client(id = it.id, name = it.name, phonePascal = it.phone) }
+                        onOrders(response.map { toOrder(it, clientsById) })
+                    }
+                }
             }
             // El formato web no siempre trae el nombre ni la dirección de la sucursal en Observaciones.
             val branchesById = mutableMapOf<Int, Branch>()

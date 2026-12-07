@@ -1,5 +1,7 @@
 package com.globalfoods.project.sharedlogic.network.orders
 
+import com.globalfoods.project.sharedlogic.network.core.ApiConflictException
+
 /**
  * Registro de una entrega en tres pasos:
  *  1. Sube la foto del comprobante (si hay) y obtiene su IdComprobante.
@@ -33,7 +35,7 @@ class DeliveryRegistration(private val repository: OrderRepository, private val 
     ): Result<OrderResponse> {
         val record = savedPayment ?: run {
             if (payment.type == PaymentType.Pending) {
-                return Result.failure(IllegalArgumentException("Escribe cuánto se cobró."))
+                return Result.failure(IllegalArgumentException(PAYMENT_METHOD_REQUIRED_MESSAGE))
             }
             paymentReferenceError(payment, reference.orEmpty())?.let {
                 return Result.failure(IllegalArgumentException(it))
@@ -60,7 +62,12 @@ class DeliveryRegistration(private val repository: OrderRepository, private val 
                 reference = reference?.trim()?.ifEmpty { null },
                 sellerId = sellerId
             )
-            repository.registerPaymentRecord(newRecord).getOrElse { return Result.failure(it) }
+            repository.registerPaymentRecord(newRecord).getOrElse { error ->
+                // RF-VEN-01: pago duplicado (409) o error al registrar, sin generar otro cierre.
+                val message = if (error is ApiConflictException) alreadyClosedMessage(orderId)
+                else listOfNotNull(CLOSING_ERROR_MESSAGE, error.message?.takeIf { it.isNotBlank() }).joinToString("\n")
+                return Result.failure(Exception(message, error))
+            }
             newRecord.also { savedPayment = it }
         }
         if (notes == null && current != null) return Result.success(deliveredAfterPayment(current, record))

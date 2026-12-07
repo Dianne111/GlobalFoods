@@ -109,3 +109,57 @@ internal fun StatusFilter(selected: OrderStatus?, onSelected: (OrderStatus?) -> 
         }
     }
 }
+
+/** Periodo del filtro de Mis pedidos (CU-23 A2): opciones rápidas o un rango personalizado. */
+internal enum class OrderPeriod(val label: String) {
+    All("Todo"),
+    Last7Days("Últimos 7 días"),
+    ThisMonth("Este mes"),
+    LastMonth("Mes pasado"),
+    Custom("Personalizado")
+}
+
+private fun daysFromCivilDate(date: Int): Long {
+    var y = date / 10000
+    val m = date / 100 % 100
+    val d = date % 100
+    y -= if (m <= 2) 1 else 0
+    val era = (if (y >= 0) y else y - 399) / 400
+    val yoe = y - era * 400
+    val doy = (153 * (m + (if (m > 2) -3 else 9)) + 2) / 5 + d - 1
+    val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    return era * 146097L + doe - 719468
+}
+
+private fun civilDateFromDays(days: Long): Int {
+    val z = days + 719468
+    val era = (if (z >= 0) z else z - 146096) / 146097
+    val doe = z - era * 146097
+    val yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    val doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    val mp = (5 * doy + 2) / 153
+    val d = doy - (153 * mp + 2) / 5 + 1
+    val m = mp + (if (mp < 10) 3 else -9)
+    val y = yoe + era * 400 + (if (m <= 2) 1 else 0)
+    return (y * 10000 + m * 100 + d).toInt()
+}
+
+/** Rango aaaammdd (inicio, fin) de un periodo rápido respecto a [today]; null en Todo y Personalizado. */
+internal fun periodRange(period: OrderPeriod, today: Int): Pair<Int, Int>? = when (period) {
+    OrderPeriod.All, OrderPeriod.Custom -> null
+    OrderPeriod.Last7Days -> civilDateFromDays(daysFromCivilDate(today) - 6) to today
+    OrderPeriod.ThisMonth -> (today / 100 * 100 + 1) to (today / 100 * 100 + 31)
+    OrderPeriod.LastMonth -> {
+        val year = today / 10000
+        val month = today / 100 % 100
+        val (y, m) = if (month == 1) (year - 1) to 12 else year to (month - 1)
+        (y * 10000 + m * 100 + 1) to (y * 10000 + m * 100 + 31)
+    }
+}
+
+/** Pedidos registrados dentro de [range] (incluido); sin rango, todos. */
+internal fun ordersInRange(orders: List<Order>, range: Pair<Int, Int>?): List<Order> =
+    if (range == null) orders else orders.filter { (it.response?.date ?: 0) in range.first..range.second }
+
+/** Chips de estado dentro de "Activos" (CU-23 A2): Todos o uno de los estados en proceso. */
+internal val activeStatuses = listOf(OrderStatus.Pending, OrderStatus.Supplied, OrderStatus.InDelivery)
