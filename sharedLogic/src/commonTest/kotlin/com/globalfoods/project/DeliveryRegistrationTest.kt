@@ -239,7 +239,8 @@ class DeliveryRegistrationTest {
         try {
             val result = DeliveryRegistration(OrderRepository(client), 25)
                 .submit(DeliveryPayment(1250.0, 0.0), 20261129, notes = null, receipt = null)
-            assertEquals("El pedido ya tiene un pago registrado.", result.exceptionOrNull()?.message)
+            // RF-VEN-01: texto exacto del pedido con cierre previo.
+            assertEquals("El pedido #25 ya cuenta con cierre comercial.", result.exceptionOrNull()?.message)
         } finally { client.close() }
     }
 

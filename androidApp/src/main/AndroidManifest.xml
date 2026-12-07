@@ -3,6 +3,8 @@
 
     <!-- Permiso fundamental para que la aplicación pueda conectarse a la API -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Saber si hay conexión para avisar "Sin conexión" y no registrar operaciones (RNF-DIS-01). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:allowBackup="true"

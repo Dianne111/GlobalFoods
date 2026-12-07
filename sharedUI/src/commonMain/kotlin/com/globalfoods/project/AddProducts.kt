@@ -75,14 +75,24 @@ internal fun addedProducts(quantities: Map<String, String>, inventory: List<Arti
     return quantities.keys.mapNotNull { bySize[it] }
 }
 
-/** Busca por talla (sin importar mayúsculas) o por código de producto. */
+/** CU-04 A1 y A2: textos exactos de RF-PRO-01. */
+internal const val NO_PRODUCT_MATCH_MESSAGE = "No se encontraron productos con ese criterio."
+internal const val SOLD_OUT_MESSAGE = "Agotado – no puede agregarse a un pedido."
+
+/** Busca por talla, nombre o código de producto, sin importar mayúsculas ni acentos (RF-PRO-01). */
 internal fun searchInventory(inventory: List<ArticuloInventario>, query: String): List<ArticuloInventario> {
-    val text = query.trim()
+    val text = normalizeSearch(query)
     if (text.isEmpty()) return inventory
     return inventory.filter {
-        it.talla.contains(text, ignoreCase = true) || it.codigoProducto.toString().contains(text)
+        normalizeSearch(it.talla).contains(text) ||
+            normalizeSearch(it.nombre.orEmpty()).contains(text) ||
+            it.codigoProducto.toString().contains(text)
     }
 }
+
+/** CU-04 A2: agotado si la existencia es 0 o menos (el cliente no ve existencias). */
+internal fun isSoldOut(product: ArticuloInventario, role: UserRole = sessionRol): Boolean =
+    role.canSeeInventory && product.cantidadKg <= 0.0
 
 /** Cantidad inicial al agregar: 1 kg, o lo disponible si hay menos. */
 internal fun initialQuantity(product: ArticuloInventario, role: UserRole = sessionRol): String {
@@ -300,9 +310,10 @@ private fun AddProductSheet(
                 loading -> Box(Modifier.fillMaxWidth().heightIn(min = 160.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = Green)
                 }
+                // CU-04 E1: sin lista, así que no se puede agregar ningún producto.
                 loadError != null -> Text(loadError, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 16.dp))
                 results.isEmpty() -> Text(
-                    "No se encontraron productos.",
+                    if (query.isBlank()) "No hay productos en el catálogo." else NO_PRODUCT_MATCH_MESSAGE,
                     color = Gray,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp)
@@ -326,17 +337,18 @@ private fun AddProductSheet(
 @Composable
 private fun AddProductRow(product: ArticuloInventario, alreadyAdded: Boolean, onAdd: () -> Unit) {
     val isClient = sessionRol == UserRole.Client
-    val available = if (isClient) true else product.cantidadKg > 0
+    val available = !isSoldOut(product)
     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(product.talla, color = Navy, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            Text("Venta por kg", color = Gray, fontSize = 12.sp)
+            Text(product.nombre?.takeIf { it.isNotBlank() } ?: "Venta por kg", color = Gray, fontSize = 12.sp)
             Text(
                 if (isClient) "${formatMoney(product.precio)} por kg"
                 else "${formatMoney(product.precio)} por kg · ${formatOrderKg(product.cantidadKg)} kg disponibles",
                 color = Gray,
                 fontSize = 12.sp
             )
+            if (!available) Text(SOLD_OUT_MESSAGE, color = Color(0xFFB91C1C), fontSize = 12.sp)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!isClient) {

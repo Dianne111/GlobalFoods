@@ -123,6 +123,7 @@ data class OrderLineRequest(
 )
 
 @Serializable
+@OptIn(ExperimentalSerializationApi::class)
 data class OrderResponse(
     @SerialName("Id") val id: Int,
     @SerialName("IdCliente") val clientId: Int? = null,
@@ -140,9 +141,19 @@ data class OrderResponse(
     @SerialName("ReferenciasPago") val paymentReference: String? = null,
     /** Nombre de la sucursal de entrega (GET /api/pedidos/mios lo incluye aunque se haya dado de baja). */
     @SerialName("NombreSucursal") val branchName: String? = null,
+    /**
+     * Datos del cliente y de la entrega si la API los incluye en el pedido. El repartidor no puede consultar
+     * clientes ni sucursales, así que los necesita aquí para RF-REP-01 (cliente, teléfono, dirección).
+     */
+    @JsonNames("ClienteNombre") @SerialName("NombreCliente") val clientName: String? = null,
+    @JsonNames("ClienteTelefono") @SerialName("TelefonoCliente") val clientPhone: String? = null,
+    @JsonNames("DireccionSucursal", "Direccion") @SerialName("DireccionEntrega") val deliveryAddress: String? = null,
+    @JsonNames("ReferenciasSucursal") @SerialName("ReferenciasEntrega") val deliveryReferences: String? = null,
     /** Asesor de ventas y repartidor asignados (opcionales). */
     @SerialName("IdAsesor") val sellerId: Int? = null,
-    @SerialName("IdRepartidor") val driverId: Int? = null
+    @SerialName("IdRepartidor") val driverId: Int? = null,
+    /** Historial del pedido (CU-12); solo viene en GET /api/pedidos/{id}. */
+    @SerialName("eventos") val events: List<OrderEvent> = emptyList()
 )
 
 /** El mismo pedido, sin cambios, pero con Estatus Cancelado (para PUT /api/pedidos/{id}). */

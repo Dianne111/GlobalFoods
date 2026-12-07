@@ -42,7 +42,7 @@ class UserRoleTest {
     @Test
     fun permissionsFollowTheMatrixOfTheDocument() {
         // Tabla 2: registrar y modificar pedidos (CU-05, CU-06) y consultar productos (CU-04) es de la asesora.
-        assertEquals(listOf(UserRole.Seller, UserRole.Client), UserRole.entries.filter { it.canCreateOrders })
+        assertEquals(listOf(UserRole.Administrator, UserRole.Seller, UserRole.Client), UserRole.entries.filter { it.canCreateOrders })
         assertEquals(listOf(UserRole.Seller), UserRole.entries.filter { it.canEditOrders })
         assertEquals(listOf(UserRole.Administrator, UserRole.Seller), UserRole.entries.filter { it.canSeeInventory })
         // Cancelar (CU-07) y consultar clientes (CU-03): asesora y personal administrativo.

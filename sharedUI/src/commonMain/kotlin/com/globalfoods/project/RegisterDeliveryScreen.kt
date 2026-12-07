@@ -75,6 +75,8 @@ import com.globalfoods.project.sharedlogic.network.orders.StaffMember
 import com.globalfoods.project.sharedlogic.network.orders.paymentSellerId
 import com.globalfoods.project.sharedlogic.network.core.sessionUserId
 import com.globalfoods.project.sharedlogic.network.orders.mustChooseSeller
+import androidx.compose.runtime.collectAsState
+import com.globalfoods.project.sharedlogic.network.core.NetworkStatus
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -96,6 +98,7 @@ internal fun RegisterDeliveryScreen(
     val response = order.response
     val total = response?.total ?: 0.0
     val repository = remember { OrderRepository() }
+    val online by NetworkStatus.online.collectAsState()
     // Recuerda si ya se subió la foto y se guardó el pago, para no duplicarlos al reintentar.
     val registration = remember(order.id) { DeliveryRegistration(repository, order.id) }
     var paymentLocked by remember(order.id) { mutableStateOf(false) }
@@ -212,7 +215,7 @@ internal fun RegisterDeliveryScreen(
             DeliverySection(sectionModifier) {
                 Text("¿Cómo pagó el cliente?", color = Navy, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "Escribe lo que recibiste en efectivo; lo que falte se pasa solo a tarjeta.",
+                    "Escribe lo que recibiste en efectivo; lo que falte se pasa solo a transferencia.",
                     color = Gray,
                     fontSize = 13.sp
                 )
@@ -230,7 +233,7 @@ internal fun RegisterDeliveryScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 AmountField(
-                    label = "Tarjeta / transferencia",
+                    label = "Transferencia",
                     icon = Icons.Outlined.CreditCard,
                     value = card,
                     enabled = editable,
@@ -251,8 +254,8 @@ internal fun RegisterDeliveryScreen(
                     OutlinedTextField(
                         value = reference,
                         onValueChange = { reference = it; saveError = null },
-                        label = { Text("Referencia de tarjeta o transferencia") },
-                        placeholder = { Text("Folio del voucher o de la transferencia") },
+                        label = { Text("Referencia de la transferencia") },
+                        placeholder = { Text("Folio o número de la transferencia") },
                         isError = referenceError != null && triedToSave,
                         supportingText = (referenceError?.takeIf { triedToSave })?.let { { Text(it) } },
                         singleLine = true,
@@ -342,7 +345,8 @@ internal fun RegisterDeliveryScreen(
                                     payment, date, changedNotes, receipt, reference,
                                     // El asesor que registra va en automático; el repartidor manda el elegido.
                                     sellerId = paymentSellerId(sessionRol, sessionUserId, sellerId),
-                                    sellerRequired = sellerRequired
+                                    sellerRequired = sellerRequired,
+                                    current = response
                                 )
                             } ?: Result.failure(IllegalStateException(
                                 "Se agotó el tiempo para confirmar el guardado. Actualiza el pedido antes de reintentar."
@@ -381,7 +385,8 @@ internal fun RegisterDeliveryScreen(
                     // Al entregar (En reparto o recolección) se confirma; un cierre de pedido ya Entregado no.
                     if (!alreadyDelivered && !paymentLocked) confirmingDelivery = payment else submit(payment)
                 },
-                enabled = !saving && response != null,
+                // RNF-DIS-01: sin conexión no se registran operaciones.
+                enabled = !saving && response != null && online,
                 shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Navy, contentColor = Color.White),
                 modifier = sectionModifier.height(52.dp)

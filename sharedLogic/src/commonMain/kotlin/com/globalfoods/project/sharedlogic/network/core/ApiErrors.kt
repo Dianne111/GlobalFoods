@@ -30,7 +30,8 @@ fun ensureSuccess(response: HttpResponse, what: String) {
 /** CU-01 E1 (y en general sin red o con el tiempo agotado): texto exacto de los requerimientos. */
 const val NO_SERVER_MESSAGE = "No es posible conectar con el servidor. Intente más tarde."
 const val TIMEOUT_MESSAGE = NO_SERVER_MESSAGE
-const val NO_CONNECTION_MESSAGE = NO_SERVER_MESSAGE
+/** RNF-DIS-01: el teléfono no tiene conexión. */
+const val NO_CONNECTION_MESSAGE = "Sin conexión. Los cambios no se enviarán hasta que se restablezca."
 
 /**
  * Mensaje en español cuando la petición falló por la red (tiempo agotado o sin conexión), o null si

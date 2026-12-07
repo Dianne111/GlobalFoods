@@ -61,7 +61,7 @@ class DeliveryPaymentTest {
             checkDeliveryPayment(1178.0, "1178", "1000").error
         )
         assertEquals(
-            "Escribe cuánto se cobró en efectivo o con tarjeta.",
+            "Seleccione la forma de pago.",
             checkDeliveryPayment(1178.0, "", "").error
         )
         assertEquals("Escribe un monto válido en Efectivo.", checkDeliveryPayment(10.0, ".", "0").error)

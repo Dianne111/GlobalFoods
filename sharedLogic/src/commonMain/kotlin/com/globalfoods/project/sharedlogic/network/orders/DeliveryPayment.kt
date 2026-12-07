@@ -12,7 +12,8 @@ import kotlin.math.roundToLong
 enum class PaymentType(val code: Int, val label: String) {
     Pending(0, "Pendiente"),
     Cash(1, "Efectivo"),
-    Card(2, "Tarjeta"),
+    // RF-VEN-01: las formas de pago son efectivo, transferencia o mixto.
+    Card(2, "Transferencia"),
     Mixed(3, "Mixto");
 
     companion object {
@@ -67,7 +68,12 @@ fun paymentSellerId(role: UserRole, userId: Int?, selectedSellerId: Int?): Int? 
 /** Quien cierra el pedido sin ser la asesora debe elegir al asesor de ventas. */
 fun mustChooseSeller(role: UserRole): Boolean = role == UserRole.DeliveryDriver || role == UserRole.Administrator
 
-const val PAYMENT_REFERENCE_REQUIRED_MESSAGE = "Escribe la referencia del pago con tarjeta o transferencia."
+/** Textos exactos de RF-VEN-01 (cierre comercial). */
+const val PAYMENT_REFERENCE_REQUIRED_MESSAGE = "Capture la referencia de la transferencia."
+const val PAYMENT_METHOD_REQUIRED_MESSAGE = "Seleccione la forma de pago."
+const val CLOSING_ERROR_MESSAGE = "No fue posible registrar el cierre. Intente nuevamente."
+const val CLOSING_SUCCESS_MESSAGE = "Cierre comercial registrado."
+fun alreadyClosedMessage(orderId: Int): String = "El pedido #$orderId ya cuenta con cierre comercial."
 
 /** La API exige la referencia cuando parte del pago es con tarjeta o transferencia. */
 fun paymentReferenceError(payment: DeliveryPayment?, reference: String): String? =
@@ -136,7 +142,7 @@ fun checkDeliveryPayment(total: Double, cashText: String, cardText: String): Del
     val difference = toCents(total) - (toCents(cash) + toCents(card))
     return when {
         toCents(cash) + toCents(card) == 0L ->
-            DeliveryPaymentCheck(null, "Escribe cuánto se cobró en efectivo o con tarjeta.")
+            DeliveryPaymentCheck(null, PAYMENT_METHOD_REQUIRED_MESSAGE)
         difference > 0 ->
             DeliveryPaymentCheck(null, "Faltan ${money(difference)} por asignar a un método de pago.")
         difference < 0 ->
