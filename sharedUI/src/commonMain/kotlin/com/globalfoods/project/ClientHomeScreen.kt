@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -49,8 +48,8 @@ import com.globalfoods.project.sharedlogic.network.orders.OrderStatus
 internal data class ClientMonthSummary(val active: Int, val deliveredThisMonth: Int, val kgThisMonth: Double)
 
 /**
- * [yearMonth] con formato yyyyMM. Los kilos del mes cuentan los pedidos no cancelados
- * cuya fecha de entrega cae en ese mes.
+- [yearMonth] con formato yyyyMM. Los kilos del mes cuentan los pedidos no cancelados
+- cuya fecha de entrega cae en ese mes.
  */
 internal fun clientMonthSummary(orders: List<Order>, yearMonth: Int): ClientMonthSummary {
     fun Order.status() = OrderStatus.fromCode(response?.status ?: 0)
@@ -82,7 +81,7 @@ private fun currentYearMonth(): Int {
 fun ClientHomeScreen(
     refreshKey: Int = 0,
     onNewOrder: () -> Unit,
-    onRepeatOrder: (OrderResponse) -> Unit,
+    onRepeatOrder: (OrderResponse) -> Unit = {},
     onOrderSelected: (Order) -> Unit,
     onTabSelected: (MainTab) -> Unit,
     onLogout: () -> Unit
@@ -104,7 +103,6 @@ fun ClientHomeScreen(
 
     val active = orders.filter(OrdersView.Active::includes)
     val current = active.firstOrNull()
-    val lastOrder = orders.firstOrNull { OrderStatus.fromCode(it.response?.status ?: 0) != OrderStatus.Cancelled }
     val summary = remember(orders) { clientMonthSummary(orders, currentYearMonth()) }
 
     if (showSettings) {
@@ -137,18 +135,12 @@ fun ClientHomeScreen(
                     item {
                         Notice(
                             "Tu usuario aún no está vinculado a un cliente. " +
-                                "Comunícate con tu asesor de ventas para poder hacer y consultar pedidos."
+                                    "Comunícate con tu asesor de ventas para poder hacer y consultar pedidos."
                         )
                     }
                 }
                 item {
                     PrimaryAction("+  Nuevo pedido", enabled = linked, onClick = onNewOrder)
-                    Spacer(Modifier.height(8.dp))
-                    SecondaryAction(
-                        "Repetir último pedido",
-                        enabled = linked && lastOrder?.response != null,
-                        onClick = { lastOrder?.response?.let(onRepeatOrder) }
-                    )
                 }
                 error?.let { message ->
                     item {
@@ -293,21 +285,5 @@ internal fun PrimaryAction(text: String, enabled: Boolean = true, onClick: () ->
         contentAlignment = Alignment.Center
     ) {
         Text(text, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-    }
-}
-
-@Composable
-private fun SecondaryAction(text: String, enabled: Boolean, onClick: () -> Unit) {
-    val color = if (enabled) Navy else Gray.copy(alpha = .6f)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(44.dp)
-            .background(Color.White, RoundedCornerShape(12.dp))
-            .border(1.dp, color.copy(alpha = .4f), RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(text, color = color, fontSize = 14.sp, fontWeight = FontWeight.Bold)
     }
 }
