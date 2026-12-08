@@ -830,52 +830,6 @@ data class Order(
     val phone: String = ""
 )
 
-val orders = listOf(
-    Order(
-        number = "#12345",
-        client = "Victoria Ontiveros",
-        total = "$560.00",
-        items = "2 Items",
-        status = "PENDIENTE",
-        statusColor = Color(0xFFFFA800),
-        elapsed = "hace 5 min",
-        accent = Color(0xFFFFA000),
-        totalKg = "15.5 kg",
-        products = listOf(
-            OrderProduct("Camarón Talla 41/50", 280.0, 2.0, 560.0)
-        )
-    ),
-    Order(
-        number = "#12346",
-        client = "Restaurante Mar y Tierra",
-        total = "$1,450.00",
-        items = "5 Items",
-        status = "EN PREPARACIÓN",
-        statusColor = Color(0xFF367CF4),
-        elapsed = "hace 20 min",
-        accent = Color(0xFF367CF4),
-        totalKg = "32.0 kg",
-        products = listOf(
-            OrderProduct("Pulpo Cocido", 450.0, 2.0, 900.0),
-            OrderProduct("Filete de Pescado", 183.33, 3.0, 550.0)
-        )
-    ),
-    Order(
-        number = "#12347",
-        client = "Mariscos El Faro",
-        total = "$980.00",
-        items = "3 Items",
-        status = "EN REPARTO",
-        statusColor = Color(0xFF7026DF),
-        elapsed = "hace 1 hora",
-        accent = Color(0xFF7026DF),
-        totalKg = "24.5 kg",
-        products = listOf(
-            OrderProduct("Callo de Hacha", 980.0, 1.0, 980.0)
-        )
-    )
-)
-
 // FUNCIÓN EXTENSORA PARA DIBUJAR LA BARRA DE SCROLL
 fun Modifier.simpleVerticalScrollbar(
     state: ScrollState,
