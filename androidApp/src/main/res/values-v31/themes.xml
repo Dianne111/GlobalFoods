@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ siempre muestra un splash del sistema con el icono de la app. Se deja en blanco
+         y sin icono para que solo se vea el splash propio de la app (SplashScreen.kt). -->
+    <style name="Theme.GlobalFoods" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowSplashScreenBackground">@android:color/white</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    </style>
+</resources>
