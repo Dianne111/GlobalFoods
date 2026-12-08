@@ -59,7 +59,7 @@ class OrderRepository internal constructor(private val client: HttpClient) {
             contentType(ContentType.Application.Json)
             setBody(branch)
         }
-        if (!response.status.isSuccess()) error("No se pudo registrar la sucursal (HTTP ${response.status.value})")
+        ensureSuccessWithApiMessage(response, "No se pudo registrar la sucursal")
     }
 
     suspend fun updateBranch(id: Int, branch: BranchRequest): Result<Unit> = request {
@@ -68,7 +68,7 @@ class OrderRepository internal constructor(private val client: HttpClient) {
             contentType(ContentType.Application.Json)
             setBody(branch)
         }
-        if (!response.status.isSuccess()) error("No se pudo actualizar la sucursal (HTTP ${response.status.value})")
+        ensureSuccessWithApiMessage(response, "No se pudo actualizar la sucursal")
     }
 
     /**

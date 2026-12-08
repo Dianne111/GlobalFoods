@@ -1,5 +1,6 @@
 package com.globalfoods.project.sharedlogic.network.cortes
 
+import com.globalfoods.project.sharedlogic.network.core.friendlyFailureMessage
 import com.globalfoods.project.sharedlogic.network.core.globalFoodsClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
@@ -20,7 +21,7 @@ class CorteRepository {
     suspend fun getCortePendiente(): Result<OrdenCorte?> = request {
         val response = globalFoodsClient.get("$baseUrl/pendiente")
         if (!response.status.isSuccess()) {
-            error("No se pudo consultar el corte pendiente (HTTP ${response.status.value})")
+            error(friendlyFailureMessage(response.status.value, "No se pudo consultar el corte pendiente"))
         }
         val data: CortePendienteResponse = response.body()
         data.orden

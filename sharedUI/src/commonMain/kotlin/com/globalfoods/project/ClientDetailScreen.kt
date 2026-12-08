@@ -406,10 +406,10 @@ fun ClientDetailScreen(
 
 /**
  * Alta o edición de una sucursal desde la vista del vendedor/administrador, con las reglas de
- * RF-SUC-01/03. La pestaña Sucursales del cliente usa [BranchDialog], que no cambia.
+ * RF-SUC-01/03. También la usa el cliente en su pestaña Sucursales, con las mismas reglas.
  */
 @Composable
-private fun AdminBranchDialog(
+internal fun AdminBranchDialog(
     branch: Branch,
     otherActiveNames: List<String>,
     saving: Boolean,
