@@ -47,7 +47,22 @@ fun errorMessageFor(status: Int, what: String): String = when (status) {
     401 -> SESSION_EXPIRED_MESSAGE
     403 -> "Tu usuario no tiene permiso para consultar $what. Comunícate con tu asesor de ventas."
     404 -> "No se encontró la información de $what."
-    else -> "No se pudo consultar $what (error del servidor $status)."
+    else -> "No se pudo consultar $what. Intente más tarde."
+}
+
+/**
+ * Mensaje para el usuario cuando una operación falla y la API no manda un motivo. No muestra el
+ * código HTTP: [fallback] dice qué falló (p. ej. "No se pudo registrar la sucursal") y se añade qué hacer.
+ */
+fun friendlyFailureMessage(status: Int, fallback: String): String {
+    val base = fallback.trim().trimEnd('.')
+    return when (status) {
+        401 -> SESSION_EXPIRED_MESSAGE
+        403 -> "$base. Su usuario no tiene permiso para esta acción."
+        404 -> "$base. No se encontró la información; actualice la pantalla e intente de nuevo."
+        in 500..599 -> "$base. $NO_SERVER_MESSAGE"
+        else -> "$base. Revise los datos e intente de nuevo."
+    }
 }
 
 /** Muestra el motivo de validación de POST/PUT en lugar de perderlo y mostrar solo HTTP 400. */
@@ -64,12 +79,14 @@ suspend fun ensureWriteSuccess(response: HttpResponse, what: String) {
 }
 
 internal fun writeErrorMessageFor(status: Int, what: String, body: String): String {
-    val prefix = "La API rechazó $what (HTTP $status)"
+    // Sin el código HTTP ni los nombres internos de los campos: solo el motivo que manda la API.
+    if (status == 401) return SESSION_EXPIRED_MESSAGE
+    val prefix = "No se pudo guardar $what"
     fun messages(value: JsonElement): List<String> = when (value) {
         JsonNull -> emptyList()
         is JsonPrimitive -> if (value.isString) listOf(value.content) else emptyList()
         is JsonArray -> value.flatMap(::messages)
-        is JsonObject -> value.flatMap { (field, detail) -> messages(detail).map { "$field: $it" } }
+        is JsonObject -> value.values.flatMap(::messages)
     }
     val text = body.trim()
     val parsed = runCatching { Json.parseToJsonElement(text) }.getOrNull()
@@ -84,7 +101,7 @@ internal fun writeErrorMessageFor(status: Int, what: String, body: String): Stri
         is JsonPrimitive -> messages(parsed).joinToString("; ")
         else -> if (parsed == null && !text.startsWith("<")) text else ""
     }.trim().take(800)
-    return if (details.isEmpty()) prefix else "$prefix: $details"
+    return if (details.isEmpty()) friendlyFailureMessage(status, prefix) else "$prefix: $details"
 }
 
 /**
@@ -107,8 +124,8 @@ suspend fun apiErrorMessage(response: HttpResponse): String? =
     }
 
 /**
- * Si la respuesta no fue exitosa, lanza un error con el mensaje de la API (o [fallback] con el
- * código HTTP si no manda uno). Un 409 se lanza como [ApiConflictException].
+ * Si la respuesta no fue exitosa, lanza un error con el mensaje de la API (o [fallback] con una
+ * indicación para el usuario si no manda uno). Un 409 se lanza como [ApiConflictException].
  */
 suspend fun ensureSuccessWithApiMessage(response: HttpResponse, fallback: String) {
     if (response.status.isSuccess()) return
@@ -116,5 +133,5 @@ suspend fun ensureSuccessWithApiMessage(response: HttpResponse, fallback: String
     if (response.status == HttpStatusCode.Conflict) {
         throw ApiConflictException(message ?: fallback)
     }
-    error(message ?: "$fallback (HTTP ${response.status.value})")
+    error(message ?: friendlyFailureMessage(response.status.value, fallback))
 }

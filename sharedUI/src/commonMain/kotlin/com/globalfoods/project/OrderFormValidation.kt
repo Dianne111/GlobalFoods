@@ -4,7 +4,7 @@ import com.globalfoods.project.sharedlogic.network.dashboard.ArticuloInventario
 
 /*
  * Validación del formulario de pedido del vendedor/administrador (RF-PED-01). Cada campo devuelve
- * el mensaje que se muestra debajo de él, o null si es válido. La vista del cliente no la usa.
+ * el mensaje que se muestra debajo de él, o null si es válido. También la usa la vista del cliente.
  */
 
 internal const val MAX_ORDER_NOTES = 250
