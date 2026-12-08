@@ -89,7 +89,6 @@ fun BranchesScreen(
     var reloadKey by remember { mutableStateOf(0) }
 
     val rawName = try { sessionNombreUsuario.toString() } catch (e: Exception) { "" }
-    val realUserName = if (rawName.isBlank() || rawName == "null") "Victoria Adahi" else rawName
 
     // Estados para los datos de la API
     var currentClient by remember { mutableStateOf<AdminClient?>(null) }
@@ -103,16 +102,17 @@ fun BranchesScreen(
     var actionError by remember { mutableStateOf<String?>(null) }
     var blockedMessage by remember { mutableStateOf<String?>(null) }
 
-    val initials = if (realUserName.isNotBlank()) {
-        realUserName.split(" ")
-            .filter { it.isNotBlank() }
-            .mapNotNull { it.firstOrNull()?.toString() }
-            .take(2)
-            .joinToString("")
-            .uppercase()
-    } else {
-        "VA"
-    }
+    // Nombre de la sesión o, si no viene, el del cliente consultado; nunca un nombre fijo.
+    val realUserName = rawName.takeIf { it.isNotBlank() && it != "null" }
+        ?: currentClient?.name?.takeIf { it.isNotBlank() }
+        ?: "Cliente"
+
+    val initials = realUserName.split(" ")
+        .filter { it.isNotBlank() }
+        .mapNotNull { it.firstOrNull()?.toString() }
+        .take(2)
+        .joinToString("")
+        .uppercase()
 
     LaunchedEffect(clientId, reloadKey) {
         if (clientId == null) return@LaunchedEffect
@@ -345,8 +345,9 @@ fun BranchesScreen(
     }
 
     editing?.let { branch ->
-        BranchDialog(
+        AdminBranchDialog(
             branch = branch,
+            otherActiveNames = branches.filter { it.status == 1 && it.id != branch.id }.map { it.name },
             saving = isSaving,
             onDismiss = { if (!isSaving) editing = null },
             onSave = { name, address, phone ->
@@ -526,50 +527,6 @@ internal fun BranchCard(
             }
         }
     }
-}
-
-@Composable
-internal fun BranchDialog(
-    branch: Branch,
-    saving: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (name: String, address: String, phone: String) -> Unit
-) {
-    var name by remember(branch) { mutableStateOf(branch.name) }
-    var address by remember(branch) { mutableStateOf(branch.address) }
-    var phone by remember(branch) { mutableStateOf(branch.phone) }
-    val valid = name.isNotBlank() && address.isNotBlank()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                if (branch.id == 0) "Nueva sucursal" else "Editar sucursal",
-                color = Navy,
-                fontWeight = FontWeight.Bold
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("Nombre de la sucursal") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(address, { address = it }, label = { Text("Dirección") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(
-                    phone,
-                    { value -> phone = value.filter { it.isDigit() || it in " +-()" }.take(20) },
-                    label = { Text("Teléfono (opcional)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSave(name, address, phone) }, enabled = valid && !saving) {
-                Text(if (saving) "Guardando…" else "Guardar")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancelar") } }
-    )
 }
 
 @Composable

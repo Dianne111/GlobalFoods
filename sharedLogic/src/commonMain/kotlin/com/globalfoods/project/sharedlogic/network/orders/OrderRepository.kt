@@ -27,6 +27,9 @@ import io.ktor.client.request.forms.formData
 import io.ktor.client.request.forms.submitFormWithBinaryData
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 
 class OrderRepository internal constructor(private val client: HttpClient) {
     constructor() : this(globalFoodsClient)
@@ -59,7 +62,7 @@ class OrderRepository internal constructor(private val client: HttpClient) {
             contentType(ContentType.Application.Json)
             setBody(branch)
         }
-        if (!response.status.isSuccess()) error("No se pudo registrar la sucursal (HTTP ${response.status.value})")
+        ensureSuccessWithApiMessage(response, "No se pudo registrar la sucursal")
     }
 
     suspend fun updateBranch(id: Int, branch: BranchRequest): Result<Unit> = request {
@@ -68,7 +71,7 @@ class OrderRepository internal constructor(private val client: HttpClient) {
             contentType(ContentType.Application.Json)
             setBody(branch)
         }
-        if (!response.status.isSuccess()) error("No se pudo actualizar la sucursal (HTTP ${response.status.value})")
+        ensureSuccessWithApiMessage(response, "No se pudo actualizar la sucursal")
     }
 
     /**
@@ -79,16 +82,17 @@ class OrderRepository internal constructor(private val client: HttpClient) {
      */
     suspend fun setBranchActive(branch: Branch, active: Boolean): Result<Unit> = request {
         require(branch.clientId > 0) { "La sucursal no tiene un cliente válido." }
-        val body = BranchRequest(
-            clientId = branch.clientId,
-            name = branch.name,
-            address = branch.address,
-            phone = branch.phone,
-            status = if (active) 1 else 0
-        )
+        val payload = buildJsonObject {
+            put("IdCliente", branch.clientId)
+            put("idCliente", branch.clientId)
+            put("NombreSucursal", branch.name)
+            put("Direccion", branch.address)
+            put("Telefono", branch.phone)
+            put("Estatus", if (active) 1 else 0)
+        }
         val response = client.put("$baseUrl/sucursales-clientes/${branch.id}") {
             contentType(ContentType.Application.Json)
-            setBody(body)
+            setBody(payload)
         }
         val action = if (active) "reactivar" else "dar de baja"
         ensureSuccessWithApiMessage(response, "No se pudo $action la sucursal")

@@ -775,10 +775,11 @@ private fun DetailsStep(
     inventoryError: String? = null,
     modifier: Modifier
 ) {
-    // Vendedor/administrador: los errores se marcan en rojo bajo cada campo después del primer
-    // intento de continuar (RF-PED-01). La vista del cliente conserva su comportamiento.
+    // Mismas reglas para todos los roles (RF-PED-01): los errores se marcan en rojo bajo cada campo
+    // después del primer intento de continuar. Al cliente no se le valida la existencia porque su
+    // catálogo no la trae.
     var submitted by remember { mutableStateOf(false) }
-    val errors = if (isClient) OrderFormErrors() else validateOrderForm(form, isEditing, currentDateMillis(), inventory)
+    val errors = validateOrderForm(form, isEditing, currentDateMillis(), if (isClient) emptyList() else inventory)
     val shown = if (submitted) errors else OrderFormErrors()
     // Pedir más de lo disponible se avisa de inmediato; la cantidad en cero, al intentar continuar.
     val shownLines = if (submitted) errors.lines else stockErrors(form.quantities, inventory)
@@ -822,7 +823,7 @@ private fun DetailsStep(
                 loadError = inventoryError,
                 sectionError = shown.products,
                 // Si es cliente no validamos stock en tiempo real porque su catálogo no lo trae
-                lineErrors = if (isClient) emptyMap() else shownLines,
+                lineErrors = if (isClient) errors.lines.takeIf { submitted }.orEmpty() else shownLines,
                 onQuantitiesChange = { onFormChange(form.copy(quantities = it)) }
             )
         }
@@ -888,27 +889,21 @@ private fun DetailsStep(
             FormField(
                 "Observaciones (opcional)",
                 form.notes,
-                { onFormChange(form.copy(notes = if (isClient) it else it.take(MAX_ORDER_NOTES))) },
+                { onFormChange(form.copy(notes = it.take(MAX_ORDER_NOTES))) },
                 singleLine = false,
                 error = shown.notes,
-                hint = if (isClient) null else "${form.notes.length}/$MAX_ORDER_NOTES",
+                hint = "${form.notes.length}/$MAX_ORDER_NOTES",
                 // Mismo texto de ayuda que el formulario de la app web.
                 placeholder = "Indicaciones para almacén o reparto (máximo $MAX_ORDER_NOTES caracteres)"
             )
-            val hasProducts = form.quantities.values.any { it.toDoubleOrNull()?.let { value -> value > 0 } == true }
             val hasClient = (form.clientId ?: 0) > 0
-            val hasLocation = form.deliveryMode == "Recolección" || (form.branchId ?: 0) > 0
             Button(
                 onClick = {
-                    if (isClient) {
-                        onContinue()
-                    } else {
-                        submitted = true
-                        if (errors.isValid) onContinue()
-                    }
+                    submitted = true
+                    if (errors.isValid) onContinue()
                 },
-                // Al cliente se le deshabilita como antes; al vendedor/administrador se le explica qué falta.
-                enabled = !isClient || (hasClient && hasProducts && hasLocation),
+                // Solo se deshabilita si el usuario cliente no está vinculado a un cliente; lo demás se explica.
+                enabled = !isClient || hasClient,
                 colors = ButtonDefaults.buttonColors(containerColor = Navy),
                 modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp).height(52.dp)
             ) {
