@@ -89,7 +89,7 @@ fun BranchesScreen(
     var reloadKey by remember { mutableStateOf(0) }
 
     val rawName = try { sessionNombreUsuario.toString() } catch (e: Exception) { "" }
-    val realUserName = if (rawName.isBlank() || rawName == "null") "Victoria Adahi" else rawName
+    val realUserName = if (rawName.isBlank() || rawName == "null") "Usuario" else rawName
 
     // Estados para los datos de la API
     var currentClient by remember { mutableStateOf<AdminClient?>(null) }
@@ -111,7 +111,7 @@ fun BranchesScreen(
             .joinToString("")
             .uppercase()
     } else {
-        "VA"
+        "US"
     }
 
     LaunchedEffect(clientId, reloadKey) {
